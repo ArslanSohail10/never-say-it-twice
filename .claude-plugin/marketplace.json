@@ -1,11 +1,11 @@
 {
   "name": "never-say-it-twice",
-  "owner": { "name": "Your name" },
+  "owner": { "name": "Arslan Sohail" },
   "plugins": [
     {
-      "name": "never-say-it-twice",
+      "name": "nsit",
       "source": "./solution",
-      "description": "My entry for the Never say it twice challenge."
+      "description": "Never Say It Twice: project memory that learns decisions, expires them, scopes them, learns from failures, keeps CLAUDE.md clean and blocks repeated breaks."
     }
   ]
 }

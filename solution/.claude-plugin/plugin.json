@@ -1,5 +1,19 @@
 {
-  "name": "never-say-it-twice",
-  "version": "0.1.0",
-  "description": "My entry for the Never say it twice challenge."
+  "name": "nsit",
+  "version": "1.0.0",
+  "description": "Never Say It Twice: a project memory for Claude Code. Keeps decisions made in passing (who, when, why), ends rules when their condition is met, shows each rule only where it applies, learns from failed commands, keeps CLAUDE.md short and current, and blocks rules that keep getting broken.",
+  "author": {
+    "name": "Arslan Sohail"
+  },
+  "license": "MIT",
+  "keywords": [
+    "memory",
+    "claude-md",
+    "hooks",
+    "rules",
+    "lessons"
+  ],
+  "network": {
+    "hosts": []
+  }
 }
