@@ -183,3 +183,47 @@ test('secrets written as prose or held in the environment are never kept', () =>
   const all = [...files, ...walk(p.data)].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
   for (const secret of ['Tr0ub4dor&3', 'hunter2hunter2', 'zz9-plural-z-alpha-77']) assert.ok(!all.includes(secret), secret);
 });
+
+test('runtime: without Node the hooks do nothing and say so once; with an old Node too', () => {
+  const { RUN } = require('./helpers');
+  // A PATH with sh and coreutils but no node.
+  const bare = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nsit-nonode-'));
+  for (const tool of ['cat', 'dirname']) {
+    const real = spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim();
+    fs.symlinkSync(real, path.join(bare, tool));
+  }
+  const env = { PATH: bare, HOME: process.env.HOME };
+  const start = spawnSync('/bin/sh', [RUN, 'SessionStart'], { input: '{"session_id":"x"}', env, encoding: 'utf8' });
+  assert.equal(start.status, 0);
+  assert.match(JSON.parse(start.stdout).systemMessage, /needs Node\.js 16 or newer, and `node` was not found/);
+  for (const ev of ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'PreCompact']) {
+    const r = spawnSync('/bin/sh', [RUN, ev], { input: '{"session_id":"x","tool_name":"Bash","tool_input":{"command":"ls"}}', env, encoding: 'utf8' });
+    assert.equal(r.status, 0, ev);
+    assert.equal(r.stdout, '', ev);
+  }
+  // An old Node: simulate with a stand-in "node" that reports version 12 to the entry script.
+  fs.writeFileSync(path.join(bare, 'node'), `#!/bin/sh\nexec "${process.execPath}" -e 'Object.defineProperty(process,"version",{value:"v12.22.0"});Object.defineProperty(process.versions,"node",{value:"12.22.0"});require(process.argv[1])' -- "$@"\n`);
+  fs.chmodSync(path.join(bare, 'node'), 0o755);
+  const old = spawnSync('/bin/sh', [RUN, 'SessionStart'], { input: '{"session_id":"x"}', env, encoding: 'utf8' });
+  assert.equal(old.status, 0, old.stderr);
+  assert.match(JSON.parse(old.stdout).systemMessage, /needs Node\.js 16 or newer, found v12\.22\.0/);
+});
+
+test('runtime: without git, git-based features are skipped quietly', () => {
+  const p = project();
+  fs.rmSync(path.join(p.dir, '.git'), { recursive: true, force: true });
+  // A PATH with sh, node and coreutils but no git.
+  const bin = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nsit-nogit-'));
+  for (const tool of ['cat', 'dirname']) fs.symlinkSync(spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim(), path.join(bin, tool));
+  fs.symlinkSync(process.execPath, path.join(bin, 'node'));
+  const env = { ...p.env, PATH: bin };
+  const run = (ev, input) => spawnSync('/bin/sh', [require('./helpers').RUN, ev], { input: JSON.stringify(input), env, encoding: 'utf8' });
+  const cli = (args, stdin) => spawnSync(process.execPath, [CLI, ...args], { input: stdin || '', env, cwd: p.dir, encoding: 'utf8' });
+  assert.equal(cli(['remember'], JSON.stringify({ text: 'Freeze checkout', scope: { paths: ['src/pages/checkout/**'] }, until: { branch_merged: 'redesign' } })).status, 0);
+  for (const ev of ['SessionStart', 'UserPromptSubmit', 'PostToolUse']) {
+    const r = run(ev, { session_id: 'g', source: 'startup', prompt: 'hi', tool_name: 'Bash', tool_input: { command: 'git mv a b' }, tool_response: { stdout: '' } });
+    assert.equal(r.status, 0, ev + r.stderr);
+  }
+  assert.equal(p.rules().rules.length, 1, 'the rule stays (its git condition cannot be checked, so it does not end)');
+  assert.match(cli(['backcheck']).stdout + cli(['backcheck']).stderr, /no rules with a forbid_\* check|not a git repository/);
+});

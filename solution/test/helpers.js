@@ -8,6 +8,7 @@ const { execFileSync, spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const HOOK = path.join(ROOT, 'scripts', 'hook.js');
+const RUN = path.join(ROOT, 'scripts', 'run.sh');
 const CLI = path.join(ROOT, 'scripts', 'nsit.js');
 
 function project(extraEnv = {}) {
@@ -31,7 +32,8 @@ function project(extraEnv = {}) {
   const env = { ...process.env, CLAUDE_PROJECT_DIR: dir, CLAUDE_PLUGIN_DATA: data, NSIT_DEBUG: '1', NSIT_REPLAY: '0', ...extraEnv };
   delete env.CLAUDE_ENV_FILE;
   const hook = (event, input) => {
-    const r = spawnSync('node', [HOOK, event], { input: JSON.stringify(input), env, encoding: 'utf8' });
+    // Exactly what hooks.json runs: the sh launcher, which then starts Node.
+    const r = spawnSync('sh', [RUN, event], { input: JSON.stringify(input), env, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout ? JSON.parse(r.stdout) : null;
   };
@@ -46,4 +48,4 @@ const decision = (o) => o && o.hookSpecificOutput && o.hookSpecificOutput.permis
 const reason = (o) => (o && o.hookSpecificOutput && o.hookSpecificOutput.permissionDecisionReason) || '';
 
 
-module.exports = { project, context, decision, reason, ROOT, HOOK, CLI };
+module.exports = { project, context, decision, reason, ROOT, HOOK, CLI, RUN };
