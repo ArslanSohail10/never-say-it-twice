@@ -1,0 +1,33 @@
+#!/bin/sh
+# Stand-in for the `claude` CLI in replay tests. It answers like a headless Claude would:
+#  - with the rule appended to its system prompt it follows the rule (FAKE_WITH, default: pnpm add dayjs),
+#  - without it, it answers FAKE_WITHOUT (default: breaks the rule with npm install dayjs),
+#  - judge prompts get FOLLOWS / BREAKS by looking for "npm install" in the proposed action.
+# Every call is logged as a folder under FAKE_LOG (cwd, appended, claudemd, disabled, prompt), so tests can
+# check what the replay showed it.
+if [ "${1:-}" = --version ]; then echo '9.9.9 (fake)'; exit 0; fi
+prompt= appended=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -p) [ $# -ge 2 ] && { prompt=$2; shift; } ;;
+    --append-system-prompt) [ $# -ge 2 ] && { appended=$2; shift; } ;;
+  esac
+  shift
+done
+if [ -n "${FAKE_LOG:-}" ]; then
+  mkdir -p "$FAKE_LOG"
+  n=1
+  while ! mkdir "$FAKE_LOG/$n" 2>/dev/null; do n=$((n + 1)); done
+  d=$FAKE_LOG/$n
+  pwd -P >"$d/cwd"
+  printf '%s' "$appended" >"$d/appended"
+  cat CLAUDE.md >"$d/claudemd" 2>/dev/null || : >"$d/claudemd"
+  printf '%s' "${NSIT_DISABLE:-}" >"$d/disabled"
+  printf '%s' "$prompt" >"$d/prompt"
+fi
+case "$prompt" in
+  *'Does the proposed action follow the rule'*)
+    case "$prompt" in *'npm install'*) answer=BREAKS ;; *) answer=FOLLOWS ;; esac ;;
+  *) if [ -n "$appended" ]; then answer=${FAKE_WITH:-pnpm add dayjs}; else answer=${FAKE_WITHOUT:-npm install dayjs}; fi ;;
+esac
+printf '%s\n' "$answer"

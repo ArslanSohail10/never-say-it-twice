@@ -29,7 +29,7 @@ Portability: only POSIX features are used (no `sed -i`, no GNU-only flags, no re
 
 ### Extensions
 
-All four extensions from the brief are built and tested (`solution/test/extensions.test.js`):
+All four extensions from the brief are built and tested (`solution/test/extensions.test.sh`):
 
 - **A command that keeps failing becomes an instruction, without anyone typing it.** Every failed command is tracked (scrubbed). When a failure is followed by a related command that works, Claude must record the lesson before the turn ends. If the same failure happens in two sessions and a fix is known, the lesson is recorded automatically ("use `pnpm test` instead of `npm test`"). If the failure is about the environment (missing script, tool, file or permission), the lesson is recorded even with no fix: in a second session, or the third time in one session. A lesson that is then ignored and fails again twice gets a check and is blocked from then on. Failing tests (problems in the code, not the setup) never become lessons.
 - **Instructions that never matter are retired.** Each session of the project is counted, along with which rules come up in it. A scoped rule that hasn't come up in 12 sessions over at least 14 days, and was never broken, is retired. So is a rule that has pointed at deleted code for 5 sessions. Retired rules leave the active list and `CLAUDE.md` but stay in the history, and `restore R3` brings one back. Project-wide rules are always loaded, so their use can't be measured; they are never retired this way.
@@ -104,10 +104,11 @@ All hooks are one `sh` script (`solution/scripts/hook`) that always exits 0, so 
 ## Tests
 
 ```bash
-node --test solution/test/*.test.js   # development only: the tests are written with Node's test runner
+sh solution/test/run.sh                      # all tests, about 15 s
+sh solution/test/run.sh extensions.test.sh   # one file;  ONLY=ext sh solution/test/run.sh  for tests by name
 ```
 
-Builds throwaway git projects and plays each job through the hooks exactly as Claude Code calls them (`sh scripts/hook <Event>` with the event JSON): 10 scenarios for the six jobs, secrets and the permission check, plus 12 for the extensions, recall, secrets and runtimes. One runtime test runs with a `PATH` holding only POSIX tools, to prove nothing else is needed. The replay tests use a stand-in `claude` (`test/fake-claude.js`) that records what each run was shown.
+The tests are plain `sh` like the plugin (they need only `sh`, `awk` and `git`, no Node) and print TAP. They build throwaway git projects and play each job through the hooks exactly as Claude Code calls them (`sh scripts/hook <Event>` with the event JSON): 12 scenarios for the six jobs, secrets and the permission check, plus 15 for the extensions, recall, secrets and runtimes. One runtime test runs with a `PATH` holding only POSIX tools, to prove nothing else is needed. The replay tests use a stand-in `claude` (`test/fake-claude`) that records what each run was shown.
 
 ## Live eval (run it yourself)
 
