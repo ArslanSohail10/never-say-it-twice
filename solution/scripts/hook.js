@@ -159,8 +159,6 @@ const rx = (src) => safeRegex(src, 'i');
 
 // ---------- SessionStart ----------
 function onSessionStart(input, root) {
-  if (Number(process.versions.node.split('.')[0]) < 16)
-    return { systemMessage: `never-say-it-twice needs Node.js 16 or newer (found ${process.version}); it is not running.` };
   session.prune();
   const s = ['startup', 'clear', 'compact'].includes(input.source) || !input.source ? session.reset(input.session_id) : session.load(input.session_id);
   if (process.env.CLAUDE_ENV_FILE) {

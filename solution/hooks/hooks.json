@@ -6,13 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.js\" SessionStart",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" SessionStart",
             "timeout": 20
-          },
-          {
-            "type": "command",
-            "timeout": 5,
-            "command": "command -v node >/dev/null 2>&1 || printf %s '{\"systemMessage\":\"never-say-it-twice needs Node.js (node was not found on PATH), so it is not running. Install Node 16+ and restart Claude Code.\"}'"
           }
         ]
       }
@@ -22,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.js\" UserPromptSubmit",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" UserPromptSubmit",
             "timeout": 15
           }
         ]
@@ -34,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.js\" PreToolUse",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" PreToolUse",
             "timeout": 15
           }
         ]
@@ -46,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.js\" PostToolUse",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" PostToolUse",
             "timeout": 20
           }
         ]
@@ -58,7 +53,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.js\" PostToolUseFailure",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" PostToolUseFailure",
             "timeout": 15
           }
         ]
@@ -69,7 +64,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.js\" Stop",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" Stop",
             "timeout": 10
           }
         ]
@@ -80,7 +75,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.js\" PreCompact",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" PreCompact",
             "timeout": 10
           }
         ]

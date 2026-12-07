@@ -45,7 +45,8 @@ function installPreCommit(root) {
   const block = [
     BEGIN,
     '# Checks staged changes against the rules kept by the never-say-it-twice Claude Code plugin.',
-    `if [ -f "${VERIFY_REL}" ] && command -v node >/dev/null 2>&1; then node "${VERIFY_REL}" --staged || exit 1; fi`,
+    '# Skipped (never blocking the commit) when Node.js 16+ is not available.',
+    `if [ -f "${VERIFY_REL}" ] && command -v node >/dev/null 2>&1 && node -e 'process.exit(parseInt(process.versions.node, 10) < 16 ? 1 : 0)'; then node "${VERIFY_REL}" --staged || exit 1; fi`,
     END,
   ].join('\n');
   let next;
