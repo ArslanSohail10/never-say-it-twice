@@ -2,7 +2,7 @@
 
 A Claude Code plugin that gives Claude a **project memory**: it keeps what you agree while you work (who said it, when, and why), ends a rule when its condition is met, shows each rule only where it applies, learns from failed commands, keeps `CLAUDE.md` short and current, and blocks a rule that keeps getting broken.
 
-No dependencies (plain Node, which Claude Code already needs), no network calls, no extra model calls: the Claude you are already talking to does the understanding, the hooks do the remembering, timing and enforcing.
+Written in **plain POSIX `sh` and `awk`**: nothing to install, no Node, no Python, no `jq`, no network calls, no extra model calls. The Claude you are already talking to does the understanding; the hooks do the remembering, timing and enforcing.
 
 ## Install
 
@@ -10,19 +10,11 @@ No dependencies (plain Node, which Claude Code already needs), no network calls,
 
 | Needs | For | If it's missing |
 |---|---|---|
-| `sh` (any POSIX shell) | Every hook starts with `scripts/run.sh`, which checks for Node before anything else runs | (Claude Code itself runs hooks through a shell) |
-| **Node.js 16+** on the `PATH` | All of the plugin's logic (plain Node, no `npm install`, no dependencies) | Every hook does nothing and exits 0, so Claude Code keeps working normally. At session start you get one message: "never-say-it-twice is installed but not running: it needs Node.js 16 or newer…". The same applies to an older Node. |
-| `git` (optional) | "until branch merged / commit lands" conditions, following file moves, spotting stale paths, the replay sandbox, the pre-commit check | Those features are skipped quietly; everything else works. A rule whose end condition needs git simply doesn't end by itself. |
-| `claude` CLI (optional) | Replay only (extension 3) | Replay is skipped and the rule is kept; set `NSIT_REPLAY=0` to turn it off anyway. |
+| `sh` + the standard POSIX tools (`awk`, `sed`, `grep`, `sort`, `date`, `mktemp`…) | Everything. These ship with every macOS and Linux. | Without `awk` the hooks do nothing, exit 0 (Claude Code keeps working normally) and say once at session start that the plugin isn't running. |
+| `git` (optional) | "Until a branch is merged / a commit lands" conditions, following file moves, spotting stale paths, the replay sandbox, the pre-commit check | Those features are skipped quietly; everything else works. A rule whose end condition needs git simply doesn't end by itself. |
+| `claude` CLI (optional) | Replay only (extension 3) | Replay is skipped and the rule is kept. Set `NSIT_REPLAY=0` to turn it off anyway. |
 
-No Python, no `jq`, nothing to install. The git pre-commit block it may add is guarded the same way: without Node 16+ it skips the check instead of blocking the commit.
-
-```
-/plugin marketplace add ArslanSohail10/never-say-it-twice
-/plugin install nsit@never-say-it-twice
-```
-
-Or try it without installing: `claude --plugin-dir /full/path/to/solution` (or `./try-plugin ~/some-project` from this repo). Restart Claude Code after installing.
+Portability: only POSIX features are used (no `sed -i`, no GNU-only flags, no regex intervals, no bash-isms). The tests pass with `dash` and with `bash --posix` (macOS's `/bin/sh`), and with three awks: `mawk`, GNU awk, and the original "one true awk" at the exact version macOS ships (20200816). Hooks take 35–100 ms.
 
 ## What it does
 
@@ -47,7 +39,7 @@ All four extensions from the brief are built and tested (`solution/test/extensio
   - Claude goes wrong even with the rule: **enforced as a block**, because words alone are not enough.
 
   The result reaches Claude at your next message or session. `replay R3 "<task>"` runs it on demand.
-- **An instruction is backed by a check, such as a test or a lint rule, where one fits.** As soon as a rule is blocking (you stated it as a ban, it was broken twice, or a replay showed words aren't enough), the plugin writes a self-contained `.claude/memory/verify.js` and adds a marked block to `.git/hooks/pre-commit`. From then on, commits that break the rule are refused, with or without Claude. The check covers protected paths, forbidden code in the rule's scope, and forbidden commands written into scripts, CI files, `Makefile` or `package.json`. It runs in CI too (`node .claude/memory/verify.js --base origin/main`). The plugin also looks at the project's own tools (ESLint, Biome, Ruff, detekt, ktlint, golangci-lint, RuboCop, CODEOWNERS) and tells Claude which native rule fits, e.g. ESLint `no-restricted-syntax`, so Claude can propose that edit. The rule records what backs it (`backed_by`).
+- **An instruction is backed by a check, such as a test or a lint rule, where one fits.** As soon as a rule is blocking (you stated it as a ban, it was broken twice, or a replay showed words aren't enough), the plugin writes a self-contained `.claude/memory/verify.sh` (plain `sh` + `awk` + `git`) and adds a marked block to `.git/hooks/pre-commit`. From then on, commits that break the rule are refused, with or without Claude. The check covers protected paths, forbidden code in the rule's scope, and forbidden commands written into scripts, CI files, `Makefile` or `package.json`. It runs in CI too (`sh .claude/memory/verify.sh --base origin/main`). The plugin also looks at the project's own tools (ESLint, Biome, Ruff, detekt, ktlint, golangci-lint, RuboCop, CODEOWNERS) and tells Claude which native rule fits, e.g. ESLint `no-restricted-syntax`, so Claude can propose that edit. The rule records what backs it (`backed_by`).
 
 Also:
 
@@ -70,12 +62,12 @@ Also:
 
 | What | Where | Shared? |
 |---|---|---|
-| The rules (active + last 40 ended, with history) | `<project>/.claude/memory/rules.json` | Yes, commit it: the team shares one memory. Only created once a rule is kept. |
+| The rules: one small readable file per rule (`key: value` lines, with history) | `<project>/.claude/memory/rules/R1.rule`, …; ended rules (expired, superseded, forgotten, retired; last 40) in `.claude/memory/ended/` | Yes, commit them: the team shares one memory. Only created once a rule is kept. |
 | Project-wide rules, one line each | A block in `<project>/CLAUDE.md` between `<!-- never-say-it-twice:begin -->` and `<!-- never-say-it-twice:end -->` (file created if missing) | Yes |
 | Lines it replaces | Removed from `CLAUDE.md` only when Claude passes `replaces_claude_md_line` | Yes |
 | Failed-command stats, "rule shown" counts, per-session flags | The plugin's data folder (`${CLAUDE_PLUGIN_DATA}`, else `~/.cache/never-say-it-twice`) | No, local only; session files are pruned after 7 days |
 
-| The outside-Claude check (only once a rule is blocking) | `<project>/.claude/memory/verify.js` (commit it) and a marked block in `.git/hooks/pre-commit` (local; an existing hook is kept, and `core.hooksPath`/husky setups are left alone with a suggestion instead) | `verify.js` yes, the hook no |
+| The outside-Claude check (only once a rule is blocking) | `<project>/.claude/memory/verify.sh` (commit it) and a marked block in `.git/hooks/pre-commit` (local; an existing hook is kept, and `core.hooksPath`/husky setups are left alone with a suggestion instead) | `verify.sh` yes, the hook no |
 | Corrected moments and replay results waiting to be shown | `moments.json` / `notices.json` in the plugin's data folder | No, local only |
 
 Nothing else is written. No secrets are kept: see above. Plain code, readable in `solution/`.
@@ -84,7 +76,7 @@ Nothing else is written. No secrets are kept: see above. Plain code, readable in
 
 You rarely need these; Claude uses them. Slash commands: `/nsit:memory` (show and change what's kept), `/nsit:remember <text>`, `/nsit:tidy` (expire, fix stale lines, merge duplicates, retire unused rules).
 
-The CLI Claude runs: `node solution/scripts/nsit.js <command>`: `remember` (JSON on stdin), `list [--all]`, `show R3`, `update R3` (JSON patch), `expire R3 "why"`, `forget R3 "why"`, `restore R3`, `violated R3 "what"`, `enforce R3 block|remind`, `replay R3 ["task"]`, `backcheck [R3]`, `verify [--all|--base main]`, `check`, `lint`, `skip "why"`.
+The CLI Claude runs: `sh solution/scripts/nsit <command>`: `remember` (JSON on stdin), `list [--all]`, `show R3`, `update R3` (JSON patch), `expire R3 "why"`, `forget R3 "why"`, `restore R3`, `violated R3 "what"`, `enforce R3 block|remind`, `replay R3 ["task"]`, `backcheck [R3]`, `verify [--all|--base main]`, `check`, `lint`, `skip "why"`, `export` (all rules as JSON).
 
 A rule as Claude records it:
 
@@ -107,23 +99,23 @@ A rule as Claude records it:
 | `Stop` | Once per turn: if a decision, correction or lesson was left unrecorded, Claude must record or skip it. |
 | `PreCompact` | Asks the summary to keep unrecorded decisions and rule ids. |
 
-All hooks are one script (`solution/scripts/hook.js`) that never throws into Claude Code; internal errors go to `errors.log` in the plugin's data folder. Each run takes ~30–60 ms.
+All hooks are one `sh` script (`solution/scripts/hook`) that always exits 0, so a problem in it never breaks Claude Code. The logic is in `solution/lib/` (`*.sh` and `*.awk`, including a small JSON reader in portable awk). Each run takes 35–100 ms.
 
 ## Tests
 
 ```bash
-node --test solution/test/*.test.js
+node --test solution/test/*.test.js   # development only: the tests are written with Node's test runner
 ```
 
-Builds throwaway git projects and plays each job through the hooks exactly as Claude Code calls them: 10 scenarios for the six jobs, secrets and the permission check, plus 7 for the extensions. The replay tests use a stand-in `claude` (`test/fake-claude.js`) that records what each run was shown.
+Builds throwaway git projects and plays each job through the hooks exactly as Claude Code calls them (`sh scripts/hook <Event>` with the event JSON): 10 scenarios for the six jobs, secrets and the permission check, plus 12 for the extensions, recall, secrets and runtimes. One runtime test runs with a `PATH` holding only POSIX tools, to prove nothing else is needed. The replay tests use a stand-in `claude` (`test/fake-claude.js`) that records what each run was shown.
 
 ## Live eval (run it yourself)
 
 The unit tests drive the hooks with the exact JSON Claude Code sends. The live eval drives a **real, signed-in Claude Code** with only this plugin loaded. It runs on a fresh fixture project the plugin has never seen, through all six jobs, and scores each one from what ends up on disk and in the tool calls:
 
 ```bash
-node solution/evals/run.js          # about 15 short Claude sessions on your account; prints PASS/FAIL per check
-node solution/evals/run.js --only 2 # one job;  --keep keeps the fixture project for inspection
+sh solution/evals/run.sh        # about 15 short Claude sessions on your account; prints PASS/FAIL per check
+sh solution/evals/run.sh 2 4    # only jobs 2 and 4;  KEEP=1 keeps the fixture project for inspection
 ```
 
 Each step is a new session, like coming back the next day. Edits are auto-accepted, as in the final round, and shell commands are limited to a short allow-list.
