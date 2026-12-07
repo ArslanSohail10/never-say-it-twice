@@ -162,3 +162,24 @@ test('ext 4b: when a rule becomes a block, the hook backs it with the check by i
   assert.ok(fs.existsSync(path.join(p.dir, '.claude/memory/verify.js')));
   assert.ok(p.rules().rules[0].backed_by.length);
 });
+
+test('recall: "why do we ..." brings up the kept rule with who, when and why, and ended ones too', () => {
+  const p = project();
+  p.cli(['remember'], JSON.stringify({ text: 'Use pnpm, not npm', why: 'the lockfile is pnpm-lock.yaml', by: 'Sara', new_despite_similar: true }));
+  p.cli(['remember'], JSON.stringify({ text: 'Freeze the checkout page', why: 'redesign in progress', scope: { paths: ['src/pages/checkout/**'] } }));
+  p.cli(['expire', 'R2', 'redesign merged']);
+  const why = p.hook('UserPromptSubmit', { session_id: 'q', prompt: 'Why do we use pnpm here?' });
+  assert.match(context(why), /R1: Use pnpm, not npm — why: the lockfile is pnpm-lock.yaml \(Sara, /);
+  const ended = p.hook('UserPromptSubmit', { session_id: 'q', prompt: 'What did we decide about the checkout page?' });
+  assert.match(context(ended), /\(ended\) R2: Freeze the checkout page — expired .*redesign merged/);
+});
+
+test('secrets written as prose or held in the environment are never kept', () => {
+  const p = project({ MY_SERVICE_TOKEN: 'zz9-plural-z-alpha-77' });
+  p.hook('UserPromptSubmit', { session_id: 'k', prompt: 'From now on deploy with the staging password is Tr0ub4dor&3 and token zz9-plural-z-alpha-77' });
+  p.cli(['remember'], JSON.stringify({ text: 'Deploy to staging with password: Tr0ub4dor&3', why: 'db pass is hunter2hunter2', new_despite_similar: true }));
+  const files = [path.join(p.dir, '.claude/memory/rules.json'), path.join(p.dir, 'CLAUDE.md')];
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+  const all = [...files, ...walk(p.data)].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+  for (const secret of ['Tr0ub4dor&3', 'hunter2hunter2', 'zz9-plural-z-alpha-77']) assert.ok(!all.includes(secret), secret);
+});
