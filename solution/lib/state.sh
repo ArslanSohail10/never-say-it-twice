@@ -76,15 +76,18 @@ cmd_sig() {
     print out
   }'
 }
+# Tools that stand in for each other ("|" between families): a failed one fixed by another, or a rule
+# that prefers one over another ("use pnpm instead of npm").
+TOOL_FAMILIES='npm pnpm yarn bun npx bunx node deno|pip pip3 poetry uv pipenv python python3 pytest tox|gradle ./gradlew gradlew mvn ./mvnw|make just task cmake|docker docker-compose podman|cargo rustc|jest vitest mocha|tsc eslint prettier biome'
 # Is a working command a fix for a failed one? (same program, same family of tools, or same verb)
 cmd_related() {
-  NSIT_A=$(cmd_sig "$1") NSIT_B=$(cmd_sig "$2") NSIT_FA=$1 NSIT_FB=$2 awk 'BEGIN {
+  NSIT_A=$(cmd_sig "$1") NSIT_B=$(cmd_sig "$2") NSIT_FA=$1 NSIT_FB=$2 NSIT_FAM=$TOOL_FAMILIES awk 'BEGIN {
     a = ENVIRON["NSIT_A"]; b = ENVIRON["NSIT_B"]; fa = ENVIRON["NSIT_FA"]; fb = ENVIRON["NSIT_FB"]
     if (a == "" || b == "") exit 1
     if (a == b) exit (fa == fb)
     split(a, A, " "); split(b, B, " ")
     if (A[1] == B[1]) exit 0
-    n = split("npm pnpm yarn bun npx bunx node deno|pip pip3 poetry uv pipenv python python3 pytest tox|gradle ./gradlew gradlew mvn ./mvnw|make just task cmake|docker docker-compose podman|cargo rustc|jest vitest mocha|tsc eslint prettier biome", F, "|")
+    n = split(ENVIRON["NSIT_FAM"], F, "|")
     for (i = 1; i <= n; i++) if (index(" " F[i] " ", " " A[1] " ") && index(" " F[i] " ", " " B[1] " ")) exit 0
     for (i = 2; i in A; i++) for (j = 2; j in B; j++) if (A[i] == B[j]) exit 0
     exit 1

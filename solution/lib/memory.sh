@@ -164,6 +164,38 @@ run_expiry() {
 }
 
 # ---------- add / change ----------
+# A rule that prefers one tool over a related one ("Use pnpm instead of npm", "vitest, not jest", "poetry
+# rather than pip") is broken by running the other one. Without a check nothing could count those breaks,
+# so they never escalate. Prints the rejected tools, one per line (none when the rule has its own check).
+infer_forbid_tools() { # rule-lines file
+  grep -q '^forbid_command: ' "$1" && return 0
+  sed -n 's/^text: //p' "$1" | head -n 1 | NSIT_FAM=$TOOL_FAMILIES awk '
+    BEGIN { nf = split(ENVIRON["NSIT_FAM"], F, "|"); for (i = 1; i <= nf; i++) { m = split(F[i], T, " "); for (j = 1; j <= m; j++) FAM[T[j]] = i } }
+    {
+      # Clause ends (; : ! ? and the full stop of a sentence) become a "|" word, which a list of tools never crosses.
+      s = tolower($0); gsub(/[;:!?]|\.([ \t]|$)/, " | ", s); gsub(/[`"'\''(),*]/, " ", s)
+      n = split(s, w, /[ \t]+/)
+      for (i = 1; i <= n; i++) {
+        c = 0
+        if ((w[i] == "instead" && w[i + 1] == "of") || (w[i] == "rather" && w[i + 1] == "than")) c = i + 2
+        else if (w[i] == "not" || w[i] == "over" || w[i] == "never") c = i + 1
+        if (!c) continue
+        # The rejected tools: the list right after the connector ("npm", "use npm or yarn"), each with a
+        # preferred tool of its family elsewhere in the text.
+        found = 0
+        for (k = c; k <= n && w[k] != "|"; k++) {
+          y = w[k]
+          if (!(y in FAM)) { if (found ? (y != "or" && y != "and" && y != "nor") : (k >= c + 2)) break; continue }
+          found = 1
+          if (y in DONE) continue
+          for (x = 1; x <= n; x++) if (x != k && w[x] != y && (w[x] in FAM) && FAM[w[x]] == FAM[y]) { DONE[y] = 1; print y; break }
+        }
+      }
+    }'
+}
+# The check for one rejected tool: it run as a command (start, or after ; & | or "("), not merely mentioned.
+tool_forbid_regex() { printf '(^|[;&|(])[[:space:]]*(sudo[[:space:]]+)?%s([[:space:]]|$)' "$(printf '%s' "$1" | sed 's/[][\.*^$(){}?+|/]/\\&/g')"; }
+
 # remember <json file> : prints the outcome. Exit 2 = bad input, 3 = overlaps something already written.
 remember() {
   json_parse "$TMPD/in.kv" <"$1"
@@ -231,6 +263,11 @@ remember() {
   prepare_until "$_f"
   store_anchors "$_f"
   NOTES=
+  _tools=$(infer_forbid_tools "$_f")
+  if [ -n "$_tools" ]; then
+    for _t in $_tools; do radd forbid_command "$(tool_forbid_regex "$_t")" "$_f"; done
+    NOTES="${NOTES}Note: running $(printf '%s\n' $_tools | sed 's/.*/`&`/' | paste -sd, - | sed 's/,/, /g') now counts as breaking it (reminded; blocked after $ESCALATE_AT breaks). If that is too broad, change forbid_commands with update $_id.$NL"
+  fi
   for _r in $_replaces; do
     end_rule "$_r" superseded "replaced by $_id"
     rnote "replaces $_r" "$_f"
