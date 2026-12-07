@@ -6,7 +6,16 @@ No dependencies (plain Node, which Claude Code already needs), no network calls,
 
 ## Install
 
-Needs Claude Code and Node.js 16+ on the PATH (if `node` is missing, the plugin says so at session start instead of failing silently).
+### Runtime requirements
+
+| Needs | For | If it's missing |
+|---|---|---|
+| `sh` (any POSIX shell) | Every hook starts with `scripts/run.sh`, which checks for Node before anything else runs | (Claude Code itself runs hooks through a shell) |
+| **Node.js 16+** on the `PATH` | All of the plugin's logic (plain Node, no `npm install`, no dependencies) | Every hook does nothing and exits 0, so Claude Code keeps working normally. At session start you get one message: "never-say-it-twice is installed but not running: it needs Node.js 16 or newer…". The same applies to an older Node. |
+| `git` (optional) | "until branch merged / commit lands" conditions, following file moves, spotting stale paths, the replay sandbox, the pre-commit check | Those features are skipped quietly; everything else works. A rule whose end condition needs git simply doesn't end by itself. |
+| `claude` CLI (optional) | Replay only (extension 3) | Replay is skipped and the rule is kept; set `NSIT_REPLAY=0` to turn it off anyway. |
+
+No Python, no `jq`, nothing to install. The git pre-commit block it may add is guarded the same way: without Node 16+ it skips the check instead of blocking the commit.
 
 ```
 /plugin marketplace add ArslanSohail10/never-say-it-twice
