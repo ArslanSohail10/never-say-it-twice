@@ -26,6 +26,13 @@ const AUTH_HEADER = /\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{12,}/g;
 // NAME=value where NAME looks secret-ish (API_KEY, DB_PASSWORD, ...).
 const SECRET_ASSIGN =
   /\b([A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PWD|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIALS?|AUTH)[A-Za-z0-9_]*)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s'"`,;]+)/gi;
+// Secrets written as prose: "the staging password is Tr0ub4dor&3", "db pass: hunter2hunter2".
+// The value must look like a secret (quoted, or with a digit/symbol/mixed case, or long), so ordinary
+// sentences such as "the token is stored in the vault" are left alone.
+const PROSE_SECRET =
+  /\b(pass(?:word|wd|phrase)?|pwd|secret|token|api[ _-]?key|access[ _-]?key|private[ _-]?key|client[ _-]?secret|credentials?|pin|otp|auth[ _-]?code)((?:\s+(?:word|value|string|code))?\s*(?:is|was|=|:|->|of|for \S+ is)\s*[:=]?\s*)("[^"]{3,}"|'[^']{3,}'|`[^`]{3,}`|[^\s,;.]{4,}[^\s,;]*)/gi;
+const secretLike = (v) => /^["'`]/.test(v) || /[0-9!@#$%^&*_+=\-~]/.test(v) || (/[a-z]/.test(v) && /[A-Z]/.test(v)) || v.length >= 16;
+
 // --password xxx / -p xxx style flags.
 const SECRET_FLAG = /(--?(?:password|passwd|token|secret|api-key|apikey|key)[= ]+)("[^"]*"|'[^']*'|\S+)/gi;
 
@@ -47,6 +54,17 @@ function looksRandom(tok) {
   if (/^[a-z]+(?:[-_/.][a-z]+)*$/i.test(tok)) return false; // long words / paths
   const classes = [/[a-z]/, /[A-Z]/, /[0-9]/].filter((r) => r.test(tok)).length;
   return classes >= 2 && entropy(tok) > 3.6;
+}
+
+// Values of secret-named variables in the environment Claude Code runs in (ANTHROPIC_API_KEY, GH_TOKEN...).
+function processEnvSecrets() {
+  const out = [];
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!v || v.length < 8 || !/(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION)/i.test(k)) continue;
+    if (/^(true|false|\d+|https?:\/\/[^@]*)$/i.test(v) || /^\//.test(v)) continue; // flags, numbers, plain URLs, paths
+    out.push(v);
+  }
+  return out;
 }
 
 const envCache = new Map();
@@ -92,7 +110,7 @@ function scrub(text, root) {
       return typeof rep === 'function' ? rep(...args) : rep;
     });
   };
-  for (const v of envValues(root)) {
+  for (const v of [...envValues(root), ...processEnvSecrets()].sort((a, b) => b.length - a.length)) {
     if (s.includes(v)) {
       found = true;
       s = s.split(v).join(REDACTED);
@@ -112,6 +130,11 @@ function scrub(text, root) {
     return `${name}${eq}${REDACTED}`;
   });
   sub(SECRET_FLAG, (_m, flag) => `${flag}${REDACTED}`);
+  s = s.replace(PROSE_SECRET, (m, label, glue, value) => {
+    if (value.includes(REDACTED) || !secretLike(value)) return m;
+    found = true;
+    return `${label}${glue}${REDACTED}`;
+  });
   s = s.replace(/[A-Za-z0-9+/_=-]{28,}/g, (tok) => {
     if (!looksRandom(tok)) return tok;
     found = true;
