@@ -110,7 +110,7 @@ test('ext 3b: a correction captures the moment and replays it in the background'
   p.hook('PostToolUse', { session_id: 'r', tool_name: 'Bash', tool_input: { command: 'npm install dayjs' }, tool_response: { stdout: 'added 1 package' } });
   p.hook('UserPromptSubmit', { session_id: 'r', prompt: "No, I told you we use pnpm here. Don't use npm." });
   const out = p.cli(['remember'], JSON.stringify({ text: 'Install packages with pnpm, never npm', new_despite_similar: true, enforce: { forbid_commands: ['\\bnpm (install|i)\\b'] } }));
-  const cmd = `node "${CLI}" remember <<'JSON'\n{}\nJSON`;
+  const cmd = `sh "${CLI}" remember <<'JSON'\n{}\nJSON`;
   const post = p.hook('PostToolUse', { session_id: 'r', tool_name: 'Bash', tool_input: { command: cmd }, tool_response: { stdout: out.stdout } });
   assert.match(context(post), /R1 came from a correction, so it is being replayed in the background/);
   for (let i = 0; i < 100 && !p.rules().rules[0].replay; i++) await new Promise((r) => setTimeout(r, 100));
@@ -125,11 +125,11 @@ test('ext 4: a rule is backed by a check that runs outside Claude, plus a native
   fs.writeFileSync(path.join(p.dir, 'package.json'), JSON.stringify({ scripts: { test: 'vitest' }, devDependencies: { eslint: '^9' } }));
   p.cli(['remember'], JSON.stringify({ text: 'Never call fetch directly in src/api; use withRetry()', why: 'the gateway rate-limits', scope: { paths: ['src/api/**'] }, enforce: { forbid_content: ['\\bfetch\\('] } }));
   const out = p.cli(['backcheck']).stdout;
-  assert.match(out, /Wrote \.claude\/memory\/verify\.js/);
+  assert.match(out, /Wrote \.claude\/memory\/verify\.sh/);
   assert.match(out, /pre-commit/);
   assert.match(out, /R1 could also be a native check: ESLint \(no-restricted-syntax/);
   assert.match(fs.readFileSync(path.join(p.dir, '.git/hooks/pre-commit'), 'utf8'), /never-say-it-twice:begin/);
-  assert.deepEqual(p.rules().rules[0].backed_by, ['pre-commit: .claude/memory/verify.js']);
+  assert.deepEqual(p.rules().rules[0].backed_by, ['pre-commit: .claude/memory/verify.sh']);
   // A commit that breaks the rule is refused, with or without Claude.
   fs.writeFileSync(path.join(p.dir, 'src/api/client.ts'), 'export const y = () => fetch("/x")\n');
   p.sh('add', '-A');
@@ -159,7 +159,7 @@ test('ext 4b: when a rule becomes a block, the hook backs it with the check by i
   const second = p.hook('PreToolUse', { session_id: 'x', ...run });
   assert.equal(decision(second), 'deny');
   assert.match(reason(second), /pre-commit/);
-  assert.ok(fs.existsSync(path.join(p.dir, '.claude/memory/verify.js')));
+  assert.ok(fs.existsSync(path.join(p.dir, '.claude/memory/verify.sh')));
   assert.ok(p.rules().rules[0].backed_by.length);
 });
 
@@ -178,52 +178,72 @@ test('secrets written as prose or held in the environment are never kept', () =>
   const p = project({ MY_SERVICE_TOKEN: 'zz9-plural-z-alpha-77' });
   p.hook('UserPromptSubmit', { session_id: 'k', prompt: 'From now on deploy with the staging password is Tr0ub4dor&3 and token zz9-plural-z-alpha-77' });
   p.cli(['remember'], JSON.stringify({ text: 'Deploy to staging with password: Tr0ub4dor&3', why: 'db pass is hunter2hunter2', new_despite_similar: true }));
-  const files = [path.join(p.dir, '.claude/memory/rules.json'), path.join(p.dir, 'CLAUDE.md')];
+  const files = [path.join(p.dir, 'CLAUDE.md')];
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
-  const all = [...files, ...walk(p.data)].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+  const all = [...files, ...walk(path.join(p.dir, '.claude/memory')), ...walk(p.data)].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
   for (const secret of ['Tr0ub4dor&3', 'hunter2hunter2', 'zz9-plural-z-alpha-77']) assert.ok(!all.includes(secret), secret);
 });
 
-test('runtime: without Node the hooks do nothing and say so once; with an old Node too', () => {
-  const { RUN } = require('./helpers');
-  // A PATH with sh and coreutils but no node.
-  const bare = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nsit-nonode-'));
-  for (const tool of ['cat', 'dirname']) {
-    const real = spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim();
-    fs.symlinkSync(real, path.join(bare, tool));
+// A PATH holding only standard POSIX tools (and optionally git): no Node, no Python, no jq.
+const TOOLS = ['sh', 'awk', 'sed', 'grep', 'cat', 'dirname', 'basename', 'mktemp', 'date', 'cksum', 'cut', 'tr', 'head', 'tail', 'sort', 'wc', 'mkdir', 'rm', 'mv', 'cp', 'cmp', 'env', 'find', 'sleep', 'touch', 'ls', 'chmod', 'uniq', 'nohup'];
+function posixBin(extra = []) {
+  const bin = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nsit-bin-'));
+  for (const tool of [...TOOLS, ...extra]) {
+    // The system's own copy (not a wrapper some environments put first on PATH).
+    const real = ['/usr/bin/', '/bin/', '/usr/local/bin/'].map((d) => d + tool).find((f) => fs.existsSync(f)) ||
+      spawnSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim();
+    if (real && real.startsWith('/')) fs.symlinkSync(real, path.join(bin, tool));
   }
-  const env = { PATH: bare, HOME: process.env.HOME };
+  return bin;
+}
+
+test('runtime: everything works with only sh and standard tools (no Node, Python or jq)', () => {
+  const p = project();
+  const bin = posixBin(['git']);
+  assert.ok(!fs.existsSync(path.join(bin, 'node')));
+  const env = { ...p.env, PATH: bin };
+  const { RUN } = require('./helpers');
+  const hook = (ev, input) => spawnSync('/bin/sh', [RUN, ev], { input: JSON.stringify(input), env, encoding: 'utf8' });
+  const cli = (args, stdin) => spawnSync('/bin/sh', [CLI, ...args], { input: stdin || '', env, cwd: p.dir, encoding: 'utf8' });
+  const start = hook('SessionStart', { session_id: 'n', source: 'startup' });
+  assert.equal(start.status, 0, start.stderr);
+  assert.match(JSON.parse(start.stdout).hookSpecificOutput.additionalContext, /remember <<'JSON'/);
+  const saved = cli(['remember'], JSON.stringify({ text: 'Leave the checkout page alone', why: 'redesign', scope: { paths: ['src/pages/checkout/**'] }, enforce: { level: 'block', forbid_paths: ['src/pages/checkout/**'] } }));
+  assert.equal(saved.status, 0, saved.stdout + saved.stderr);
+  const edit = hook('PreToolUse', { session_id: 'n', tool_name: 'Edit', tool_input: { file_path: path.join(p.dir, 'src/pages/checkout/Checkout.tsx'), old_string: 'x', new_string: 'y' } });
+  assert.equal(JSON.parse(edit.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal(edit.stderr, '', 'nothing printed to stderr');
+});
+
+test('runtime: without awk the hooks do nothing and say so once', () => {
+  const bin = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nsit-noawk-'));
+  for (const tool of ['cat', 'dirname']) fs.symlinkSync(spawnSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim(), path.join(bin, tool));
+  const env = { PATH: bin, HOME: process.env.HOME };
+  const { RUN } = require('./helpers');
   const start = spawnSync('/bin/sh', [RUN, 'SessionStart'], { input: '{"session_id":"x"}', env, encoding: 'utf8' });
   assert.equal(start.status, 0);
-  assert.match(JSON.parse(start.stdout).systemMessage, /needs Node\.js 16 or newer, and `node` was not found/);
+  assert.match(JSON.parse(start.stdout).systemMessage, /needs awk/);
   for (const ev of ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'PreCompact']) {
     const r = spawnSync('/bin/sh', [RUN, ev], { input: '{"session_id":"x","tool_name":"Bash","tool_input":{"command":"ls"}}', env, encoding: 'utf8' });
     assert.equal(r.status, 0, ev);
     assert.equal(r.stdout, '', ev);
   }
-  // An old Node: simulate with a stand-in "node" that reports version 12 to the entry script.
-  fs.writeFileSync(path.join(bare, 'node'), `#!/bin/sh\nexec "${process.execPath}" -e 'Object.defineProperty(process,"version",{value:"v12.22.0"});Object.defineProperty(process.versions,"node",{value:"12.22.0"});require(process.argv[1])' -- "$@"\n`);
-  fs.chmodSync(path.join(bare, 'node'), 0o755);
-  const old = spawnSync('/bin/sh', [RUN, 'SessionStart'], { input: '{"session_id":"x"}', env, encoding: 'utf8' });
-  assert.equal(old.status, 0, old.stderr);
-  assert.match(JSON.parse(old.stdout).systemMessage, /needs Node\.js 16 or newer, found v12\.22\.0/);
 });
 
 test('runtime: without git, git-based features are skipped quietly', () => {
   const p = project();
   fs.rmSync(path.join(p.dir, '.git'), { recursive: true, force: true });
-  // A PATH with sh, node and coreutils but no git.
-  const bin = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nsit-nogit-'));
-  for (const tool of ['cat', 'dirname']) fs.symlinkSync(spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim(), path.join(bin, tool));
-  fs.symlinkSync(process.execPath, path.join(bin, 'node'));
-  const env = { ...p.env, PATH: bin };
-  const run = (ev, input) => spawnSync('/bin/sh', [require('./helpers').RUN, ev], { input: JSON.stringify(input), env, encoding: 'utf8' });
-  const cli = (args, stdin) => spawnSync(process.execPath, [CLI, ...args], { input: stdin || '', env, cwd: p.dir, encoding: 'utf8' });
-  assert.equal(cli(['remember'], JSON.stringify({ text: 'Freeze checkout', scope: { paths: ['src/pages/checkout/**'] }, until: { branch_merged: 'redesign' } })).status, 0);
+  const env = { ...p.env, PATH: posixBin() };
+  const { RUN } = require('./helpers');
+  const run = (ev, input) => spawnSync('/bin/sh', [RUN, ev], { input: JSON.stringify(input), env, encoding: 'utf8' });
+  const cli = (args, stdin) => spawnSync('/bin/sh', [CLI, ...args], { input: stdin || '', env, cwd: p.dir, encoding: 'utf8' });
+  const r0 = cli(['remember'], JSON.stringify({ text: 'Freeze checkout', scope: { paths: ['src/pages/checkout/**'] }, until: { branch_merged: 'redesign' } }));
+  assert.equal(r0.status, 0, r0.stdout + r0.stderr);
   for (const ev of ['SessionStart', 'UserPromptSubmit', 'PostToolUse']) {
     const r = run(ev, { session_id: 'g', source: 'startup', prompt: 'hi', tool_name: 'Bash', tool_input: { command: 'git mv a b' }, tool_response: { stdout: '' } });
     assert.equal(r.status, 0, ev + r.stderr);
+    assert.equal(r.stderr, '', ev);
   }
-  assert.equal(p.rules().rules.length, 1, 'the rule stays (its git condition cannot be checked, so it does not end)');
-  assert.match(cli(['backcheck']).stdout + cli(['backcheck']).stderr, /no rules with a forbid_\* check|not a git repository/);
+  assert.equal(JSON.parse(cli(['export']).stdout).rules.length, 1, 'the rule stays (its git condition cannot be checked, so it does not end)');
+  assert.match(cli(['backcheck']).stdout, /no rules with a forbid_\* check|not a git repository/);
 });

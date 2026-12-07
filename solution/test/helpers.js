@@ -7,9 +7,9 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
-const HOOK = path.join(ROOT, 'scripts', 'hook.js');
-const RUN = path.join(ROOT, 'scripts', 'run.sh');
-const CLI = path.join(ROOT, 'scripts', 'nsit.js');
+const HOOK = path.join(ROOT, 'scripts', 'hook');
+const RUN = HOOK;
+const CLI = path.join(ROOT, 'scripts', 'nsit');
 
 function project(extraEnv = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nsit-proj-'));
@@ -37,8 +37,8 @@ function project(extraEnv = {}) {
     assert.equal(r.status, 0, r.stderr);
     return r.stdout ? JSON.parse(r.stdout) : null;
   };
-  const cli = (args, stdin) => spawnSync('node', [CLI, ...args], { input: stdin || '', env, cwd: dir, encoding: 'utf8' });
-  const rules = () => JSON.parse(fs.readFileSync(path.join(dir, '.claude/memory/rules.json'), 'utf8'));
+  const cli = (args, stdin) => spawnSync('sh', [CLI, ...args], { input: stdin || '', env, cwd: dir, encoding: 'utf8' });
+  const rules = () => JSON.parse(cli(['export']).stdout);
   const claudeMd = () => fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8');
   return { dir, data, sh, hook, cli, rules, claudeMd, env };
 }

@@ -20,7 +20,7 @@ test('1. a decision made in passing is kept with who, when and why, and comes ba
   assert.equal(p.hook('Stop', { session_id: 's1', stop_hook_active: false }).decision, 'block');
   const r = p.cli(['remember'], JSON.stringify({ text: 'Use pnpm, not npm', why: 'the lockfile is pnpm-lock.yaml', replaces_claude_md_line: ['- Use pnpm for installs', '- Use pnpm to install packages'] }));
   assert.equal(r.status, 0, r.stdout);
-  const cmd = `node "${CLI}" remember <<'JSON'\n{}\nJSON`;
+  const cmd = `sh "${CLI}" remember <<'JSON'\n{}\nJSON`;
   p.hook('PostToolUse', { session_id: 's1', tool_name: 'Bash', tool_input: { command: cmd }, tool_response: { stdout: r.stdout } });
   assert.equal(p.hook('Stop', { session_id: 's1', stop_hook_active: false }), null);
   const kept = p.rules().rules[0];
@@ -109,7 +109,7 @@ test('4. a failure fixed by another command becomes a lesson; repeated failures 
   assert.match(context(pre), /Recorded this as lesson R1/);
   const lesson = p.rules().rules[0];
   assert.equal(lesson.kind, 'lesson');
-  assert.ok(new RegExp(lesson.scope.commands[0]).test('npm test'));
+  assert.equal(require('child_process').spawnSync('grep', ['-Eq', lesson.scope.commands[0]], { input: 'npm test\n' }).status, 0, 'its scope matches the command (POSIX ERE)');
 });
 
 test('5. instructions stay clean: duplicates and contradictions are refused, outdated lines replaced, CLAUDE.md linted', () => {
@@ -156,7 +156,7 @@ test('never keeps a secret', () => {
   const dbUrl = ['postgres:', '', 'u:pw1234@db', 'x'].join('/'); // built at runtime so the repo holds no credential-shaped URL
   p.cli(['remember'], JSON.stringify({ text: `Call the API with ${fake}`, why: `db pass is hunter2hunter2, see DATABASE_URL=${dbUrl}`, new_despite_similar: true }));
   p.hook('PostToolUseFailure', { session_id: 'z', tool_use_id: '9', tool_name: 'Bash', tool_input: { command: `curl -H "Authorization: Bearer ${'abc123'.repeat(6)}" https://x` }, error: `Exit code 1\nerror: token ${fake} rejected` });
-  const everything = [fs.readFileSync(path.join(p.dir, '.claude/memory/rules.json'), 'utf8'), p.claudeMd()];
+  const everything = [...walk(path.join(p.dir, '.claude/memory')).map((f) => fs.readFileSync(f, 'utf8')), p.claudeMd()];
   for (const f of walk(p.data)) everything.push(fs.readFileSync(f, 'utf8'));
   const all = everything.join('\n');
   assert.ok(!all.includes(fake));
@@ -168,12 +168,12 @@ test('never keeps a secret', () => {
 test('memory commands run without a permission prompt, anything chained to them does not', () => {
   const p = project();
   const allow = (c) => decision(p.hook('PreToolUse', { session_id: 'p', tool_name: 'Bash', tool_input: { command: c } }));
-  assert.equal(allow(`node "${CLI}" list`), 'allow');
-  assert.equal(allow(`node "${CLI}" expire R1 "redesign merged"`), 'allow');
-  assert.equal(allow(`node "${CLI}" remember <<'JSON'\n{"text":"a"}\nJSON`), 'allow');
-  assert.notEqual(allow(`node "${CLI}" list; rm -rf /`), 'allow');
-  assert.notEqual(allow(`node "${CLI}" remember <<'JSON'\n{}\nJSON\nrm -rf /tmp/x\nJSON`), 'allow');
-  assert.notEqual(allow(`node "${CLI}" expire R1 "$(whoami)"`), 'allow');
+  assert.equal(allow(`sh "${CLI}" list`), 'allow');
+  assert.equal(allow(`sh "${CLI}" expire R1 "redesign merged"`), 'allow');
+  assert.equal(allow(`sh "${CLI}" remember <<'JSON'\n{"text":"a"}\nJSON`), 'allow');
+  assert.notEqual(allow(`sh "${CLI}" list; rm -rf /`), 'allow');
+  assert.notEqual(allow(`sh "${CLI}" remember <<'JSON'\n{}\nJSON\nrm -rf /tmp/x\nJSON`), 'allow');
+  assert.notEqual(allow(`sh "${CLI}" expire R1 "$(whoami)"`), 'allow');
 });
 
 function walk(dir) {
