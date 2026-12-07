@@ -26,12 +26,29 @@ Or try it without installing: `claude --plugin-dir /full/path/to/solution` (or `
 
 ### Extensions
 
-- **A command that keeps failing turns itself into an instruction**: failing in two sessions with a known fix creates a lesson rule with no one having to type anything.
-- **Rules that never matter are retired**: local usage counts; scoped rules never shown in 30 days are offered for removal at session start and by `/nsit:tidy`.
-- **Instructions backed by a check**: every forbid rule is enforced by a hook; ignored lessons get their check generated from their scope; `/nsit:tidy` proposes a lint rule/test where one fits.
+All four extensions from the brief are built and tested (`solution/test/extensions.test.js`):
+
+- **A command that keeps failing becomes an instruction, without anyone typing it.** Every failed command is tracked (scrubbed). When a failure is followed by a related command that works, Claude must record the lesson before the turn ends. If the same failure happens in two sessions and a fix is known, the lesson is recorded automatically ("use `pnpm test` instead of `npm test`"). If the failure is about the environment (missing script, tool, file or permission), the lesson is recorded even with no fix: in a second session, or the third time in one session. A lesson that is then ignored and fails again twice gets a check and is blocked from then on. Failing tests (problems in the code, not the setup) never become lessons.
+- **Instructions that never matter are retired.** Each session of the project is counted, along with which rules come up in it. A scoped rule that hasn't come up in 12 sessions over at least 14 days, and was never broken, is retired. So is a rule that has pointed at deleted code for 5 sessions. Retired rules leave the active list and `CLAUDE.md` but stay in the history, and `restore R3` brings one back. Project-wide rules are always loaded, so their use can't be measured; they are never retired this way.
+- **A corrected moment is replayed with and without the instruction, and the instruction is kept only if the outcome changes.** When you correct Claude and it records a rule from the correction, the plugin keeps the moment locally (your earlier request, what Claude did, the correction, all scrubbed). In the background it replays the request with a fresh headless Claude (`claude -p`, read-only tools, this plugin switched off) in a throwaway `git worktree` of the project: once with the rule, twice without it (the rule's line is removed from that copy's `CLAUDE.md` too). Each answer is judged by the rule's own check, or by one short extra Claude call when the rule has none.
+  - Without the rule Claude goes wrong, with it right: **kept**.
+  - Claude gets it right twice without the rule: **retired**, because the rule adds nothing.
+  - Claude goes wrong even with the rule: **enforced as a block**, because words alone are not enough.
+
+  The result reaches Claude at your next message or session. `replay R3 "<task>"` runs it on demand.
+- **An instruction is backed by a check, such as a test or a lint rule, where one fits.** As soon as a rule is blocking (you stated it as a ban, it was broken twice, or a replay showed words aren't enough), the plugin writes a self-contained `.claude/memory/verify.js` and adds a marked block to `.git/hooks/pre-commit`. From then on, commits that break the rule are refused, with or without Claude. The check covers protected paths, forbidden code in the rule's scope, and forbidden commands written into scripts, CI files, `Makefile` or `package.json`. It runs in CI too (`node .claude/memory/verify.js --base origin/main`). The plugin also looks at the project's own tools (ESLint, Biome, Ruff, detekt, ktlint, golangci-lint, RuboCop, CODEOWNERS) and tells Claude which native rule fits, e.g. ESLint `no-restricted-syntax`, so Claude can propose that edit. The rule records what backs it (`backed_by`).
+
+Also:
+
 - **Rules follow code moves** (git rename detection) instead of just going stale.
-- **Live stale-instruction alerts**: editing `package.json`/`Makefile` or moving files immediately reports `CLAUDE.md` lines that just became wrong.
-- **Never keeps a secret**: everything stored goes through a scrubber (known token formats, `KEY=value` assignments, URL credentials, bearer tokens, high-entropy strings, and the literal values in the project's `.env*` files).
+- **Live alerts for stale instructions**: editing `package.json` or a `Makefile`, or moving files, immediately reports the `CLAUDE.md` lines that just became wrong.
+- **Never keeps a secret**: everything stored goes through a scrubber that catches:
+  - known token formats
+  - `KEY=value` assignments
+  - credentials in URLs
+  - bearer tokens
+  - high-entropy strings
+  - the literal values from the project's `.env*` files
 - **No permission prompts for its own commands**, with a strict check so nothing can be chained onto them.
 
 ## What it writes, and where
@@ -43,13 +60,16 @@ Or try it without installing: `claude --plugin-dir /full/path/to/solution` (or `
 | Lines it replaces | Removed from `CLAUDE.md` only when Claude passes `replaces_claude_md_line` | Yes |
 | Failed-command stats, "rule shown" counts, per-session flags | The plugin's data folder (`${CLAUDE_PLUGIN_DATA}`, else `~/.cache/never-say-it-twice`) | No, local only; session files are pruned after 7 days |
 
+| The outside-Claude check (only once a rule is blocking) | `<project>/.claude/memory/verify.js` (commit it) and a marked block in `.git/hooks/pre-commit` (local; an existing hook is kept, and `core.hooksPath`/husky setups are left alone with a suggestion instead) | `verify.js` yes, the hook no |
+| Corrected moments and replay results waiting to be shown | `moments.json` / `notices.json` in the plugin's data folder | No, local only |
+
 Nothing else is written. No secrets are kept: see above. Plain code, readable in `solution/`.
 
 ## Commands
 
 You rarely need these; Claude uses them. Slash commands: `/nsit:memory` (show and change what's kept), `/nsit:remember <text>`, `/nsit:tidy` (expire, fix stale lines, merge duplicates, retire unused rules).
 
-The CLI Claude runs: `node solution/scripts/nsit.js <command>`: `remember` (JSON on stdin), `list [--all]`, `show R3`, `update R3` (JSON patch), `expire R3 "why"`, `forget R3 "why"`, `violated R3 "what"`, `enforce R3 block|remind`, `check`, `lint`, `skip "why"`.
+The CLI Claude runs: `node solution/scripts/nsit.js <command>`: `remember` (JSON on stdin), `list [--all]`, `show R3`, `update R3` (JSON patch), `expire R3 "why"`, `forget R3 "why"`, `restore R3`, `violated R3 "what"`, `enforce R3 block|remind`, `replay R3 ["task"]`, `backcheck [R3]`, `verify [--all|--base main]`, `check`, `lint`, `skip "why"`.
 
 A rule as Claude records it:
 
@@ -64,11 +84,11 @@ A rule as Claude records it:
 
 | Hook | Does |
 |---|---|
-| `SessionStart` | Tells Claude how to use the memory; ends rules whose condition is met; follows file moves; flags stale rules and `CLAUDE.md` lines; offers to retire unused rules. |
+| `SessionStart` | Tells Claude how to use the memory; ends rules whose condition is met; follows file moves; flags stale rules and `CLAUDE.md` lines; retires unused rules; reports replay results. |
 | `UserPromptSubmit` | Spots lasting decisions, corrections and "it's done now" in your message; brings up rules for the files/topics you mention. |
 | `PreToolUse` (Bash, Edit, Write…) | Blocks or reminds on broken rules, escalating repeat breaks; shows scoped rules before an edit or command; warns before a command that failed before; auto-approves only the plugin's own commands. |
-| `PostToolUse` | Shows rules for a file Claude reads; turns failure→fix into a lesson prompt; re-checks rules and `CLAUDE.md` after moves and `package.json`/`Makefile` edits. |
-| `PostToolUseFailure` | Tracks the failure; counts an ignored lesson as a break. |
+| `PostToolUse` | Shows rules for a file Claude reads; turns failure→fix into a lesson prompt; re-checks rules and `CLAUDE.md` after moves and `package.json`/`Makefile` edits; after a rule is recorded from a correction, keeps the moment and starts its replay; backs blocking rules with the pre-commit check. |
+| `PostToolUseFailure` | Tracks the failure; counts an ignored lesson as a break; turns a command that keeps failing into a lesson. |
 | `Stop` | Once per turn: if a decision, correction or lesson was left unrecorded, Claude must record or skip it. |
 | `PreCompact` | Asks the summary to keep unrecorded decisions and rule ids. |
 
@@ -80,11 +100,13 @@ All hooks are one script (`solution/scripts/hook.js`) that never throws into Cla
 node --test solution/test/*.test.js
 ```
 
-Builds throwaway git projects and plays each job through the hooks exactly as Claude Code calls them (10 scenarios, including secrets and the permission check).
+Builds throwaway git projects and plays each job through the hooks exactly as Claude Code calls them: 10 scenarios for the six jobs, secrets and the permission check, plus 7 for the extensions. The replay tests use a stand-in `claude` (`test/fake-claude.js`) that records what each run was shown.
 
 ## Network calls
 
-None. The plugin runs `git` locally (log, merge-base, ls-files, check-ignore, config user.name) and reads/writes the files listed above.
+The plugin itself makes none. It runs `git` locally (log, merge-base, ls-files, check-ignore, worktree, config user.name) and reads/writes the files listed above.
+
+The one exception is **replay** (extension 3). It runs the `claude` CLI that is already installed, on the same account, 3 to 4 short headless calls per rule that came from a correction, with read-only tools and in a throwaway copy of the project. It runs only when a rule is recorded from a correction, or when Claude runs `replay`. To switch it off, set `NSIT_REPLAY=0`.
 
 ## License
 
