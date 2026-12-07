@@ -161,6 +161,7 @@ function update(root, mem, id, patch) {
   const { rule: c, secretFound } = cleanInput(merged, root);
   const untilChanged = JSON.stringify(c.until) !== JSON.stringify(r.until);
   Object.assign(r, { text: c.text, why: c.why, by: c.by, kind: c.kind, scope: c.scope, enforce: { ...c.enforce } });
+  if (patch.backed_by) r.backed_by = [...new Set([...(r.backed_by || []), ...arr(patch.backed_by).map((x) => truncate(x, 120))])];
   r.until = c.until && untilChanged ? prepare(root, c.until) : c.until ? r.until : null;
   if (r.status === 'stale') {
     r.status = 'active';
@@ -195,4 +196,45 @@ function violated(mem, id, how) {
   return { rule: r, escalated };
 }
 
-module.exports = { remember, update, violated, OpError, ESCALATE_AT, KINDS, similarRules };
+// Extension: retire instructions that never matter. A scoped rule that has not come up in many sessions
+// (and was never broken), or a rule that has pointed at missing code for several sessions, is archived as
+// "retired". Nothing is lost: `restore R3` brings it back. Project-wide rules are always loaded, so their
+// use cannot be measured; they are never retired this way.
+const RETIRE_SESSIONS = () => Number(process.env.NSIT_RETIRE_SESSIONS || 12);
+const RETIRE_DAYS = () => Number(process.env.NSIT_RETIRE_DAYS || 14);
+const RETIRE_STALE_SESSIONS = () => Number(process.env.NSIT_RETIRE_STALE_SESSIONS || 5);
+
+function retireIdle(mem, u) {
+  const now = u._meta.sessions;
+  const out = [];
+  for (const r of [...mem.rules]) {
+    const e = u[r.id] || { since: now };
+    const ageDays = (Date.now() - new Date(r.at).getTime()) / 864e5;
+    if (r.status === 'stale' && e.stale_since != null && now - e.stale_since >= RETIRE_STALE_SESSIONS()) {
+      out.push(store.archive(mem, r.id, 'retired', `pointed at missing code for ${now - e.stale_since} sessions (${r.stale_reason})`));
+      continue;
+    }
+    if (store.isGlobal(r) || r.stats.violations || r.replay) continue;
+    const idle = now - (e.last_session != null ? e.last_session : e.since);
+    if (idle >= RETIRE_SESSIONS() && ageDays >= RETIRE_DAYS())
+      out.push(store.archive(mem, r.id, 'retired', `did not come up in ${idle} sessions over ${Math.round(ageDays)} days`));
+  }
+  return out;
+}
+
+function restore(mem, id) {
+  id = String(id).toUpperCase();
+  const r = mem.archive.find((x) => x.id === id);
+  if (!r) throw new OpError(`no ended rule ${id} (see "list --all")`);
+  mem.archive = mem.archive.filter((x) => x !== r);
+  // An expired rule's end condition is met, so it would end again at once: restoring it drops the condition.
+  if (r.status === 'expired') delete r.until;
+  for (const k of ['ended_at', 'ended_reason', 'stale_reason']) delete r[k];
+  r.status = 'active';
+  store.normalize(r);
+  store.note(r, 'restored');
+  mem.rules.push(r);
+  return r;
+}
+
+module.exports = { remember, update, violated, retireIdle, restore, OpError, ESCALATE_AT, KINDS, similarRules };
