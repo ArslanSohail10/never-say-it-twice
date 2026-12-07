@@ -6,6 +6,8 @@ No dependencies (plain Node, which Claude Code already needs), no network calls,
 
 ## Install
 
+Needs Claude Code and Node.js 16+ on the PATH (if `node` is missing, the plugin says so at session start instead of failing silently).
+
 ```
 /plugin marketplace add ArslanSohail10/never-say-it-twice
 /plugin install nsit@never-say-it-twice
@@ -40,11 +42,15 @@ All four extensions from the brief are built and tested (`solution/test/extensio
 
 Also:
 
+- **Recall questions are answered from the memory.** "Why do we use pnpm?" or "what did we decide about checkout?" brings up the closest kept rules, with who, when and why, and the rules that ended and why they ended. Claude doesn't have to guess or remember to look.
+- **Safe to share.** The rules are committed and can come from teammates, so Claude is told they are project conventions that never override the person or its safety rules. All writes go through one per-project lock, so two sessions or a background replay can't overwrite each other.
 - **Rules follow code moves** (git rename detection) instead of just going stale.
 - **Live alerts for stale instructions**: editing `package.json` or a `Makefile`, or moving files, immediately reports the `CLAUDE.md` lines that just became wrong.
 - **Never keeps a secret**: everything stored goes through a scrubber that catches:
   - known token formats
   - `KEY=value` assignments
+  - secrets written as prose ("the staging password is …")
+  - the values of secret-named environment variables
   - credentials in URLs
   - bearer tokens
   - high-entropy strings
@@ -101,6 +107,17 @@ node --test solution/test/*.test.js
 ```
 
 Builds throwaway git projects and plays each job through the hooks exactly as Claude Code calls them: 10 scenarios for the six jobs, secrets and the permission check, plus 7 for the extensions. The replay tests use a stand-in `claude` (`test/fake-claude.js`) that records what each run was shown.
+
+## Live eval (run it yourself)
+
+The unit tests drive the hooks with the exact JSON Claude Code sends. The live eval drives a **real, signed-in Claude Code** with only this plugin loaded. It runs on a fresh fixture project the plugin has never seen, through all six jobs, and scores each one from what ends up on disk and in the tool calls:
+
+```bash
+node solution/evals/run.js          # about 15 short Claude sessions on your account; prints PASS/FAIL per check
+node solution/evals/run.js --only 2 # one job;  --keep keeps the fixture project for inspection
+```
+
+Each step is a new session, like coming back the next day. Edits are auto-accepted, as in the final round, and shell commands are limited to a short allow-list.
 
 ## Network calls
 
