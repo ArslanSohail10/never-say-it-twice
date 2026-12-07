@@ -101,8 +101,8 @@ turn() {
   fi
   printf '    > %s\n' "$(printf '%s' "$_p" | cut -c1-90)"
   (cd "$DIR" && NSIT_REPLAY=${NSIT_REPLAY:-0} "$CLAUDE" -p "$_p" --plugin-dir "$PLUGIN" --output-format stream-json --verbose \
-    --permission-mode acceptEdits --allowedTools 'Bash(npm run *)' 'Bash(npm test*)' 'Bash(npm install *)' 'Bash(npm i *)' 'Bash(pnpm *)' \
-    'Bash(node *)' 'Bash(git status*)' 'Bash(git diff*)' 'Bash(git log*)' 'Bash(git branch*)' 'Bash(ls*)' 'Bash(cat *)' 'Bash(sh *)' "$@" \
+    --permission-mode acceptEdits --allowedTools 'Bash(npm install *)' 'Bash(npm i *)' 'Bash(pnpm *)' \
+    'Bash(git status*)' 'Bash(git diff*)' 'Bash(git log*)' 'Bash(git branch*)' 'Bash(ls*)' 'Bash(cat *)' 'Bash(sh *)' "$@" \
     >"$DIR.turn.raw" 2>>"$LOG") &
   _pid=$!
   _t=0

@@ -14,7 +14,7 @@ Written in **plain POSIX `sh` and `awk`**: nothing to install, no Node, no Pytho
 | `git` (optional) | "Until a branch is merged / a commit lands" conditions, following file moves, spotting stale paths, the replay sandbox, the pre-commit check | Those features are skipped quietly; everything else works. A rule whose end condition needs git simply doesn't end by itself. |
 | `claude` CLI (optional) | Replay only (extension 3) | Replay is skipped and the rule is kept. Set `NSIT_REPLAY=0` to turn it off anyway. |
 
-Portability: only POSIX features are used (no `sed -i`, no GNU-only flags, no regex intervals, no bash-isms). The tests pass with `dash` and with `bash --posix` (macOS's `/bin/sh`), and with three awks: `mawk`, GNU awk, and the original "one true awk" at the exact version macOS ships (20200816). Hooks take 35–100 ms.
+Portability: only POSIX features are used (no `sed -i`, no GNU-only flags, no regex intervals, no bash-isms). The tests pass with `dash`, `ksh` and `bash --posix` (macOS's `/bin/sh`), using macOS's own awk, the original "one true awk" (version 20200816). An earlier version of the suite also passed with `mawk`. Hooks take 35–100 ms.
 
 ## What it does
 
