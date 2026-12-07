@@ -11,6 +11,9 @@ const { conditionMet } = require('../lib/conditions');
 const { projectRoot, readStdin, truncate, cliCmd } = require('../lib/util');
 const { scrub } = require('../lib/secrets');
 const usage = require('../lib/usage');
+const replayLib = require('../lib/replay');
+const { backcheck } = require('../lib/backcheck');
+const { verify } = require('./verify');
 
 const root = projectRoot();
 const [cmd = 'help', ...args] = process.argv.slice(2);
@@ -162,6 +165,39 @@ function main() {
     case 'skip':
       out('OK, nothing recorded for this message.');
       return;
+    case 'restore': {
+      const r = ops.restore(mem, idArg());
+      store.save(root, mem);
+      out(`Restored ${store.describe(r)}`);
+      return;
+    }
+    case 'replay': {
+      // Replays the corrected moment with and without the rule; keeps the rule only if the outcome changes.
+      const id = idArg();
+      const task = args.filter((a) => !/^r?\d+$/i.test(a) && !a.startsWith('--')).join(' ');
+      const res = replayLib.replay(root, id, { task: task || undefined });
+      if (args.includes('--auto')) return; // background run: the result reaches Claude as a notice
+      replayLib.takeNotices(root);
+      out(`Replay of ${id}: ${res.verdict}. ${res.detail}`);
+      return;
+    }
+    case 'backcheck': {
+      // Back rules with a check that runs outside Claude (pre-commit / CI), and say which native check fits.
+      const ids = args.filter((a) => /^r?\d+$/i.test(a)).map((a) => (a.toUpperCase().startsWith('R') ? a.toUpperCase() : `R${a}`));
+      const rules = ids.length ? ids.map((id) => store.get(mem, id)).filter(Boolean) : mem.rules.filter(store.hasCheck);
+      if (!rules.length) throw new ops.OpError('no rules with a forbid_* check to back yet');
+      const notes = backcheck(root, mem, rules);
+      store.save(root, mem);
+      out(notes.join('\n'));
+      return;
+    }
+    case 'verify': {
+      const mode = args.includes('--all') ? 'all' : args.includes('--base') ? 'base' : 'staged';
+      const { problems, checked } = verify(root, mode, args[args.indexOf('--base') + 1] || 'main');
+      out(problems.length ? problems.map((p) => '- ' + p).join('\n') : `${checked} rule check(s) passed.`);
+      if (problems.length) process.exitCode = 1;
+      return;
+    }
     default:
       out(`nsit — project memory for Claude Code
   remember            add a rule (JSON on stdin)        update R3     change a rule (JSON patch on stdin)
@@ -169,7 +205,11 @@ function main() {
   expire R3 "why"     end a rule whose condition is met forget R3     drop a rule
   violated R3 "what"  count a break (2 breaks => block) enforce R3 block|remind
   check               expire / re-check all rules and lint CLAUDE.md
-  lint                lint CLAUDE.md only               skip "why"    nothing to record for this message`);
+  lint                lint CLAUDE.md only               skip "why"    nothing to record for this message
+  restore R3          bring back an ended or retired rule
+  replay R3 ["task"]  replay the corrected moment with and without R3; keep R3 only if the outcome changes
+  backcheck [R3]      back rules with a pre-commit / CI check (.claude/memory/verify.js) and suggest a native lint rule
+  verify [--all|--base main]  check staged changes (or more) against the rules`);
   }
 }
 

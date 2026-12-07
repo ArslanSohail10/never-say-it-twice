@@ -10,6 +10,9 @@ const ops = require('../lib/ops');
 const session = require('../lib/session');
 const failures = require('../lib/failures');
 const usage = require('../lib/usage');
+const replayLib = require('../lib/replay');
+const { backcheck } = require('../lib/backcheck');
+const { spawn } = require('child_process');
 const { classify } = require('../lib/signals');
 const { conditionMet } = require('../lib/conditions');
 const { matchAny, matchGlob, safeRegex, tokens, globStem } = require('../lib/match');
@@ -49,7 +52,7 @@ function guide(root) {
     `    JSON`,
     `  Leave out fields that do not apply. Scope as narrowly as the person meant: a rule about one folder, tool or topic gets "scope" and is shown only there; only project-wide rules have no scope (those are mirrored into CLAUDE.md). When the person forbids something outright ("don't touch X", "never run Y"), add the matching forbid_* check with level "block". Put a machine-checkable "until" (branch_merged, date, path_*) whenever the end condition allows it.`,
     `  If remember answers that it overlaps an existing rule or CLAUDE.md line, supersede or update that one; never leave two lines that say the same thing or contradict each other.`,
-    `- Also: list | update R3 (JSON patch on stdin) | expire R3 "<what happened>" | forget R3 "<why>" | violated R3 "<what was done>" when the person says a rule was broken | skip "<why>" when nothing is worth keeping.`,
+    `- Also: list | update R3 (JSON patch on stdin) | expire R3 "<what happened>" | forget R3 "<why>" | violated R3 "<what was done>" when the person says a rule was broken | skip "<why>" when nothing is worth keeping | restore R3 (bring back an ended or retired rule) | backcheck R3 (add a pre-commit/CI check) | replay R3 "<task>".`,
     `- When the person asks what was decided, why something is done, or what you remember, run list (or show R3) before answering.`,
     `- Never edit .claude/memory/rules.json or the never-say-it-twice block in CLAUDE.md by hand. Never put secrets (keys, tokens, passwords, .env values) into memory.`,
     `Today is ${today()}. The person you are talking to is ${whoAmI(root)} (git user).`,
@@ -75,6 +78,63 @@ function runExpiry(root, mem) {
     if (why) ended.push(store.archive(mem, r.id, 'expired', why));
   }
   return ended;
+}
+
+// Extension: back an instruction with a check. When a rule becomes a block (stated as a ban, or broken
+// repeatedly), install the outside-Claude check for it and say which native lint rule / test would fit.
+function backRules(root, mem, rules) {
+  const todo = rules.filter((r) => r.enforce.level === 'block' && store.hasCheck(r) && !(r.backed_by || []).length);
+  if (!todo.length) return [];
+  try {
+    const notes = backcheck(root, mem, todo);
+    store.save(root, mem);
+    return notes;
+  } catch {
+    return [];
+  }
+}
+
+// Extension: turn a command that keeps failing into an instruction, without anyone typing it.
+function autoLesson(root, mem, s, sessionId, input) {
+  try {
+    const { rule } = ops.remember(root, mem, { ...input, kind: 'lesson', by: 'never-say-it-twice (repeated failures)' }, { session: sessionId, ignoreClaudeMd: true });
+    store.save(root, mem);
+    s.shown[rule.id] = true;
+    return rule;
+  } catch {
+    return null; // a similar rule exists already
+  }
+}
+
+const sigRegex = (sig) => '^\\s*' + sig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b';
+
+// Errors that say something about the environment (not about the code being worked on).
+const ENVIRONMENTAL =
+  /command not found|not found|no such file|enoent|cannot find module|missing script|unknown (command|option|task)|not installed|permission denied|requires|is not recognized|no rule to make target|could not resolve|connection refused|not a git repository|unsupported|deprecated/i;
+
+function startReplay(root, id) {
+  if (process.env.NSIT_REPLAY === '0') return false;
+  try {
+    const child = spawn(process.execPath, [CLI, 'replay', id, '--auto'], {
+      cwd: root,
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, NSIT_PROJECT: root },
+    });
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function actionSummary(root, tool, ti) {
+  if (tool === 'Bash') return `ran: ${truncate(scrub(ti.command || '', root).text, 200)}`;
+  const rel = relPath(root, ti.file_path || ti.notebook_path) || 'a file';
+  if (tool === 'Write') return `wrote ${rel}: ${truncate(scrub(ti.content || '', root).text, 200)}`;
+  if (tool === 'Edit') return `edited ${rel}: ${truncate(scrub(ti.new_string || '', root).text, 200)}`;
+  if (tool === 'MultiEdit') return `edited ${rel}: ${truncate(scrub((ti.edits || []).map((e) => e.new_string).join(' / '), root).text, 200)}`;
+  return null;
 }
 
 function ownCli(command) {
@@ -114,9 +174,12 @@ function onSessionStart(input, root) {
   const mem = store.load(root);
   const expired = runExpiry(root, mem);
   const refreshed = stale.refreshRules(root, mem);
+  if (input.source !== 'compact' && input.source !== 'resume') usage.startSession(root);
+  const used = usage.track(root, mem.rules);
+  const retired = ops.retireIdle(mem, used);
   store.save(root, mem);
   const lint = stale.lintClaudeMd(root);
-  const used = usage.load(root);
+  const notices = replayLib.takeNotices(root);
 
   const lines = [guide(root), ''];
   const globals = mem.rules.filter(store.isGlobal);
@@ -137,11 +200,14 @@ function onSessionStart(input, root) {
     lines.push('CLAUDE.md has lines that look wrong now. When convenient, propose fixing them (edit the line in place; do not add a second one):');
     for (const i of lint.slice(0, 8)) lines.push(`  line ${i.line} [${i.kind}] ${i.message}${i.text ? ` :: ${truncate(i.text, 90)}` : ''}`);
   }
-  const idle = scoped.filter((r) => !(used[r.id] && used[r.id].shown) && !r.stats.violations && Date.now() - new Date(r.at).getTime() > 30 * 864e5);
-  if (idle.length) lines.push(`Never needed in 30+ days: ${idle.map((r) => r.id).join(', ')}. Offer to forget them if the person agrees.`);
+  for (const r of retired)
+    lines.push(`Retired ${r.id} "${r.text}": it ${r.ended_reason}. Tell the person in one line; restore ${r.id} brings it back.`);
+  for (const n of notices) lines.push(`Since last time: ${n}`);
 
   const notice = [];
   if (expired.length) notice.push(`${expired.length} rule(s) ended: ${expired.map((r) => r.id).join(', ')}`);
+  if (retired.length) notice.push(`${retired.length} retired as unused: ${retired.map((r) => r.id).join(', ')}`);
+  if (notices.length) notice.push(`${notices.length} replay result(s)`);
   if (staleRules.length) notice.push(`${staleRules.length} possibly outdated`);
   if (lint.length) notice.push(`${lint.length} CLAUDE.md issue(s)`);
   const sys = `never-say-it-twice: ${mem.rules.length} rule(s) kept${notice.length ? ' · ' + notice.join(' · ') : ''}`;
@@ -172,6 +238,10 @@ function onUserPromptSubmit(input, root) {
   const prompt = String(input.prompt || '');
   const mem = store.load(root);
   const parts = [];
+  // Keep the last task and what Claude did for it (scrubbed, local only): a correction may need it for replay.
+  s.prev = s.cur || null;
+  s.cur = { prompt: truncate(scrub(prompt, root).text, 800), actions: [] };
+  for (const n of replayLib.takeNotices(root)) parts.push(`Replay result: ${n} Tell the person in one line.`);
 
   const expired = runExpiry(root, mem);
   if (expired.length) {
@@ -213,6 +283,8 @@ function onUserPromptSubmit(input, root) {
       ].join('\n')
     );
     if (sig.repeat) s.turn.pending = 'correction'; // "I told you ...": worth a firm nudge before the turn ends
+    if (s.prev && s.prev.prompt && s.prev.actions.length)
+      s.turn.moment = { task: s.prev.prompt, action: s.prev.actions[s.prev.actions.length - 1], correction: s.cur.prompt };
   }
 
   if (sig.strong || (sig.weak && !sig.correction)) {
@@ -323,26 +395,13 @@ function onPreToolUse(input, root) {
       );
       // Extension: a command that keeps failing across sessions, with a known fix, becomes a lesson by itself.
       if (past.fix && past.sessions.length >= 2) {
-        try {
-          const sigRe = '^\\s*' + failures.signature(command).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b';
-          const { rule } = ops.remember(
-            root,
-            mem,
-            {
-              text: `Use \`${past.fix}\` instead of \`${failures.signature(command)}\` here`,
-              why: `\`${failures.signature(command)}\` failed in ${past.sessions.length} sessions: ${past.error}`,
-              kind: 'lesson',
-              by: 'never-say-it-twice (repeated failures)',
-              scope: { commands: [sigRe] },
-            },
-            { session: input.session_id, ignoreClaudeMd: true }
-          );
-          store.save(root, mem);
-          s.shown[rule.id] = true;
-          reminders.push(`Recorded this as lesson ${rule.id} so it is not repeated. Adjust it with update ${rule.id} if it is wrong.`);
-        } catch {
-          /* similar rule exists already: fine */
-        }
+        const sig = failures.signature(command);
+        const rule = autoLesson(root, mem, s, input.session_id, {
+          text: `Use \`${past.fix}\` instead of \`${sig}\` here`,
+          why: `\`${sig}\` failed in ${past.sessions.length} sessions: ${past.error}`,
+          scope: { commands: [sigRegex(sig)] },
+        });
+        if (rule) reminders.push(`Recorded this as lesson ${rule.id} so it is not repeated. Adjust it with update ${rule.id} if it is wrong.`);
       }
     }
   }
@@ -383,6 +442,7 @@ function onPreToolUse(input, root) {
   }
 
   session.save(input.session_id, s);
+  if (blocks.length) reminders.push(...backRules(root, mem, mem.rules));
   const extra = users.length ? { systemMessage: users.join(' · ') } : {};
   if (blocks.length) return deny(blocks.concat(reminders).join('\n'), extra);
   if (reminders.length) return ctx('PreToolUse', reminders.join('\n'), extra);
@@ -414,9 +474,24 @@ function onPostToolUse(input, root) {
         s.turn.pending = null;
         s.turn.lesson = null;
       }
-      for (const m of out.matchAll(/^(?:Saved|Updated) (R\d+)/gm)) s.shown[m[1]] = true;
+      const saved = [...out.matchAll(/^(?:Saved|Updated) (R\d+)/gm)].map((m) => m[1]);
+      for (const id of saved) s.shown[id] = true;
+      const notes = [];
+      // A rule born from a correction: keep the moment and replay it in the background.
+      if (s.turn.moment && /^Saved R\d+/m.test(out) && own.sub !== 'update') {
+        for (const id of saved) {
+          replayLib.saveMoment(root, id, s.turn.moment);
+          if (startReplay(root, id))
+            notes.push(`${id} came from a correction, so it is being replayed in the background (with and without it); it is kept only if it changes the outcome.`);
+        }
+        s.turn.moment = null;
+      }
+      if (saved.length) {
+        const mem = store.load(root);
+        notes.push(...backRules(root, mem, saved.map((id) => store.get(mem, id)).filter(Boolean)));
+      }
       session.save(input.session_id, s);
-      return null;
+      return notes.length ? ctx('PostToolUse', notes.join('\n')) : null;
     }
     const failedText = bashFailedText(resp);
     if (failedText != null) {
@@ -452,6 +527,9 @@ function onPostToolUse(input, root) {
       for (const i of lint.slice(0, 5)) parts.push(`CLAUDE.md line ${i.line} is now stale: ${i.message}. Edit that line in place.`);
     }
   }
+
+  const summary = actionSummary(root, tool, ti);
+  if (summary && s.cur) s.cur.actions = [...s.cur.actions, summary].slice(-6);
 
   if (tool === 'Read') {
     const rel = relPath(root, ti.file_path);
@@ -507,10 +585,29 @@ function onFailure(input, root) {
     parts.push(`This failure was predicted by ${store.describe(r)}. Follow it.${escalated ? ` It has been ignored ${r.stats.violations} times, so from now on such commands are blocked.` : ''}`);
     if (escalated) users.push(`never-say-it-twice: ${r.id} is now enforced (blocked) after repeated failures`);
   }
-  if (lessons.length) store.save(root, mem);
-  else if (rec && rec.entry.fix && rec.entry.sessions.length > 1)
+  if (lessons.length) {
+    store.save(root, mem);
+    parts.push(...backRules(root, mem, lessons));
+  } else if (rec && rec.entry.fix && rec.entry.sessions.length > 1)
     parts.push(`This command has failed here before (${rec.entry.count}x). What worked last time: \`${rec.entry.fix}\`.`);
-  else parts.push('If this failure shows how the project really works (wrong tool, missing setup step, required flag or env), note it: once you find what works, record it as a lesson.');
+  else {
+    // Extension: a command that keeps failing becomes an instruction even when nobody found a fix yet,
+    // as long as the error is about the environment (missing tool, script, file, permission), not the code.
+    const inSession = s.failures.filter((f) => f.sig === sig).length;
+    const keeps = rec && ENVIRONMENTAL.test(rec.entry.error) && (rec.entry.sessions.length >= 2 || inSession >= 3);
+    const rule =
+      keeps &&
+      autoLesson(root, mem, s, input.session_id, {
+        text: `Don't rely on \`${sig}\` here: it keeps failing (${rec.entry.error})`,
+        why: `failed ${rec.entry.count} times in ${rec.entry.sessions.length} session(s); no working alternative recorded yet`,
+        scope: { commands: [sigRegex(sig)] },
+      });
+    if (rule)
+      parts.push(
+        `\`${sig}\` keeps failing the same way, so it is now lesson ${rule.id}. When you find what works, update ${rule.id} with the working command (it will be shown before \`${sig}\` from now on).`
+      );
+    else parts.push('If this failure shows how the project really works (wrong tool, missing setup step, required flag or env), note it: once you find what works, record it as a lesson.');
+  }
   session.save(input.session_id, s);
   return ctx('PostToolUseFailure', parts.join('\n'), users.length ? { systemMessage: users.join(' · ') } : {});
 }
