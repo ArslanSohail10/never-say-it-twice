@@ -113,6 +113,7 @@ function describe(r, { withScope = true } = {}) {
   if (until) s += ` [until ${until}]`;
   if (withScope && !isGlobal(r)) s += ` [applies to ${scopeLabel(r)}]`;
   if (r.enforce.level === 'block' && hasCheck(r)) s += ' [enforced: blocked]';
+  if (r.backed_by && r.backed_by.length) s += ` [checked by: ${r.backed_by.join('; ')}]`;
   if (r.status === 'stale') s += ` [POSSIBLY OUTDATED: ${r.stale_reason}]`;
   return s;
 }
