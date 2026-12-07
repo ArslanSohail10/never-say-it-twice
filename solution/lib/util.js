@@ -71,6 +71,39 @@ function isGitRepo(root) {
   return git(root, ['rev-parse', '--is-inside-work-tree']) === 'true';
 }
 
+// A small cross-process lock (one per project) so two sessions, or a background replay, never overwrite
+// each other's changes to the memory. A lock older than 15 s is treated as abandoned.
+function withLock(root, fn) {
+  const dir = path.join(projectDataDir(root), 'lock');
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      fs.mkdirSync(dir);
+      break;
+    } catch {
+      try {
+        if (Date.now() - fs.statSync(dir).mtimeMs > 15000) {
+          fs.rmSync(dir, { recursive: true, force: true });
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() > deadline) break; // never hang Claude Code: go ahead without the lock
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 function today() {
   return new Date().toISOString().slice(0, 10);
 }
@@ -122,6 +155,7 @@ module.exports = {
   writeJson,
   git,
   isGitRepo,
+  withLock,
   today,
   nowIso,
   whoAmI,

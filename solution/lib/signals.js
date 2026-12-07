@@ -53,6 +53,10 @@ const CORRECTION = [
 const DONE =
   /\b(?:is|are|was|were|got|has been|have been|been|just)\s+(?:now\s+|finally\s+|just\s+)?(?:merged|done|finished|shipped|released|landed|deployed|over|complete|completed|closed|lifted|live|out)\b|\bno longer (?:needed|frozen|blocked|in progress|relevant)\b|\bwe can (?:now )?(?:touch|edit|change)\b|\b(?:merged|shipped|released|landed|deployed)\b/i;
 
+// A question about what was agreed before.
+const RECALL =
+  /\b(?:why (?:do|did|are|is|don'?t|can'?t|should) (?:we|i|you)\b|what (?:did|have) we (?:decide|agree|say|settle)|what (?:are|were) (?:the|our) (?:rules?|conventions?|decisions?)|do you remember|remind me (?:why|what|how)|what do you know about|did we (?:decide|agree|say)|is there a rule|any rules? (?:about|for|on))/i;
+
 function classify(prompt) {
   const p = String(prompt || '');
   const pref = PREF.some((r) => r.test(p));
@@ -63,6 +67,7 @@ function classify(prompt) {
     correction: CORRECTION.some((r) => r.test(p)),
     repeat: REPEAT.some((r) => r.test(p)),
     done: DONE.test(p) && !/\buntil\b/i.test(p),
+    recall: RECALL.test(p),
   };
 }
 

@@ -19,7 +19,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync, execFileSync } = require('child_process');
-const { projectDataDir, readJson, writeJson, nowIso, truncate, git, isGitRepo } = require('./util');
+const { projectDataDir, readJson, writeJson, nowIso, truncate, git, isGitRepo, withLock } = require('./util');
 const { scrub } = require('./secrets');
 const { matchAny, safeRegex, pathAnchors } = require('./match');
 const store = require('./store');
@@ -189,6 +189,10 @@ function replay(root, id, { task } = {}) {
     cleanup(root, dir);
   }
   // Apply the verdict to the memory as it is now (it may have changed while the replay ran).
+  return withLock(root, () => applyVerdict(root, rule, res));
+}
+
+function applyVerdict(root, rule, res) {
   const now = store.load(root);
   const r = store.get(now, rule.id);
   if (!r) return res;

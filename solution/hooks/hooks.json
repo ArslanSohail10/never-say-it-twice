@@ -8,6 +8,11 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.js\" SessionStart",
             "timeout": 20
+          },
+          {
+            "type": "command",
+            "timeout": 5,
+            "command": "command -v node >/dev/null 2>&1 || printf %s '{\"systemMessage\":\"never-say-it-twice needs Node.js (node was not found on PATH), so it is not running. Install Node 16+ and restart Claude Code.\"}'"
           }
         ]
       }

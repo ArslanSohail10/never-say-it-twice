@@ -8,7 +8,7 @@ const store = require('../lib/store');
 const stale = require('../lib/stale');
 const ops = require('../lib/ops');
 const { conditionMet } = require('../lib/conditions');
-const { projectRoot, readStdin, truncate, cliCmd } = require('../lib/util');
+const { projectRoot, readStdin, truncate, cliCmd, withLock } = require('../lib/util');
 const { scrub } = require('../lib/secrets');
 const usage = require('../lib/usage');
 const replayLib = require('../lib/replay');
@@ -214,7 +214,9 @@ function main() {
 }
 
 try {
-  main();
+  // replay holds no lock while Claude thinks; it locks only to apply its verdict (inside lib/replay.js).
+  if (cmd === 'replay') main();
+  else withLock(root, main);
 } catch (e) {
   if (e instanceof ops.OpError) {
     process.stdout.write(e.message + '\n');
