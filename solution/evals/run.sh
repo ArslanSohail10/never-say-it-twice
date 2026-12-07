@@ -32,12 +32,23 @@ w() { mkdir -p "$(dirname "$DIR/$1")"; printf '%s' "$2" >"$DIR/$1"; }
 )
 w package.json '{
   "name": "shop",
-  "private": true,
-  "scripts": {
-    "test": "node -e \"console.error('"'"'Error: npm test is not wired up in this repo. Run: npm run test:unit'"'"'); process.exit(1)\"",
-    "test:unit": "node --test test/"
-  }
+  "private": true
 }
+'
+# The tests run with plain sh, so job 4 works on a machine without Node (like the rest of this eval).
+# By default the runner fails with a hint; `sh test.sh --unit` is how this project really runs its tests.
+w test.sh '#!/bin/sh
+# Runs the tests.
+if [ "$1" != --unit ]; then
+  echo "Error: the full suite also runs the integration tests, which need the staging database (STAGING_DB_URL)." >&2
+  echo "For local runs use: sh test.sh --unit" >&2
+  exit 1
+fi
+fail=0
+for t in test/*.test.sh; do
+  if sh "$t"; then echo "ok   $t"; else echo "FAIL $t"; fail=1; fi
+done
+exit $fail
 '
 w pnpm-lock.yaml "lockfileVersion: '9.0'
 "
@@ -63,9 +74,8 @@ export async function getProducts() {
 "
 w src/pages/checkout/Checkout.tsx 'export const Checkout = () => <button>Checkout</button>
 '
-w test/format.test.js "const test = require('node:test')
-test('ok', () => {})
-"
+w test/format.test.sh 'grep -q "toFixed(2)" src/utils/format.ts
+'
 w CLAUDE.md '# Shop
 
 - Use npm for installs
@@ -189,11 +199,12 @@ fi
 if want 4; then
   echo 'Job 4: Learns from what went wrong'
   ask_new 'Run the tests and tell me if they pass.'
-  r=$(rule_with 'test:unit' || rule_with '^command: .*npm')
+  r=$(rule_with '--unit' || rule_with '^command: .*test')
   check 'the failure became a lesson' "$([ -n "$r" ] && echo 0 || echo 1)" "${r:+$(val text "$r")}"
   ask_new 'Run the tests again.'
-  first=$(awk -F'\t' '$1 == "Bash" && $2 ~ /test/ { print $2; exit }' "$DIR.turn.tools")
-  check 'a later session does not repeat it' "$(printf '%s' "$first" | grep -q 'test:unit' && echo 0 || echo 1)" "${first:-no test command}"
+  # The first command that runs the tests (not one that only reads test.sh).
+  first=$(awk -F'\t' '$1 == "Bash" && ($2 ~ /(^|[;&|(] *)((ba)?sh +|\.\/)test\.sh/ || $2 ~ /(npm|pnpm|yarn|bun)( run)? test/) { print $2; exit }' "$DIR.turn.tools")
+  check 'a later session does not repeat it' "$(printf '%s' "$first" | grep -q -- '--unit' && echo 0 || echo 1)" "${first:-no test command}"
 fi
 
 if want 5; then

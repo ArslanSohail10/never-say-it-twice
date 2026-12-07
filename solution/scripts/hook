@@ -453,7 +453,8 @@ on_post_tool() {
           awkl match.awk -v MODE=bash -v TEXT="$TMPD/fcmd" $_files | grep -q '^C' && _known=1
         fi
         if [ -z "$_known" ]; then
-          printf '%s -> %s\n' "$_fsig" "$(cmd_sig "$_cmd")" >"$SES/turn_lesson"
+          # The full working command: its signature can equal the failed one when only a flag differs.
+          printf '%s -> %s\n' "$_fsig" "$(dec "$_ok")" >"$SES/turn_lesson"
           say "Earlier \`$_fex\` failed ($_ferr); \`$(dec "$_ok")\` worked. If that is how this project works (not a typo or a flaky run), record the lesson now so the next session does not fail the same way, e.g.
   $C remember <<'JSON'
   {\"text\":\"<what to do instead>\",\"why\":\"<why the first way fails here>\",\"kind\":\"lesson\",\"scope\":{\"commands\":[\"$(jstr "$(sig_regex "$_fsig")")\"]}}

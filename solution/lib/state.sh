@@ -90,10 +90,12 @@ cmd_related() {
     exit 1
   }'
 }
-# The most telling line of an error, scrubbed and shortened.
+# The most telling line of an error, scrubbed and shortened. Never empty: the failure files are
+# tab-separated and read with `read`, which collapses an empty field (two tabs) and shifts the rest.
 err_head() {
-  printf '%b' "$1" | awk 'NF && $0 !~ /^Exit code [0-9]+$/ { if (!first) first = $0; if (!hit && tolower($0) ~ /error|not found|cannot|can.t|failed|denied|missing|no such|unknown|invalid/) hit = $0 }
-    END { l = hit ? hit : first; gsub(/[ \t]+/, " ", l); print substr(l, 1, 160) }' | scrub
+  printf '%b' "$1" | awk '/^Exit code [0-9]+$/ { if (!code) code = $0; next }
+    NF { if (!first) first = $0; if (!hit && tolower($0) ~ /error|not found|cannot|can.t|failed|denied|missing|no such|unknown|invalid/) hit = $0 }
+    END { l = hit ? hit : first ? first : code ? code : "failed with no output"; gsub(/[ \t]+/, " ", l); print substr(l, 1, 160) }' | scrub
 }
 fail_record() { # sig session example error
   touch "$FAILS"
