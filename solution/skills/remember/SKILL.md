@@ -7,7 +7,7 @@ argument-hint: "<what to remember>"
 # Remember this
 
 Turn $ARGUMENTS (or what the person just said) into one rule per fact and save it with
-`node "${CLAUDE_PLUGIN_ROOT}/scripts/nsit.js" remember <<'JSON' ... JSON`.
+`sh "${CLAUDE_PLUGIN_ROOT}/scripts/nsit" remember <<'JSON' ... JSON`.
 
 How to fill it in:
 

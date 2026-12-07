@@ -1,0 +1,222 @@
+#!/bin/sh
+# nsit: the command Claude (or you) uses to read and change the project memory. Plain POSIX sh.
+#   sh nsit remember <<'JSON'  {...}  JSON         sh nsit list [--all] | show R3
+#   sh nsit update R3 <<'JSON' {...} JSON          sh nsit expire R3 "why" | forget R3 "why" | restore R3
+#   sh nsit violated R3 "what" | enforce R3 block|remind | check | lint | skip "why"
+#   sh nsit replay R3 ["task"] | backcheck [R3] | verify [--all|--base main] | export
+NSIT_HOME=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+. "$NSIT_HOME/lib/common.sh"
+. "$NSIT_HOME/lib/memory.sh"
+. "$NSIT_HOME/lib/state.sh"
+. "$NSIT_HOME/lib/extras.sh"
+
+find_root
+setup_paths
+build_secrets
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+
+# JSON input: an argument that starts with "{", or stdin.
+read_input() {
+  for _a in "$@"; do case "$_a" in "{"*) printf '%s' "$_a" >"$TMPD/input.json"; return 0 ;; esac; done
+  cat >"$TMPD/input.json"
+  if ! grep -q '[^[:space:]]' "$TMPD/input.json"; then echo "expected a JSON object on stdin (use a <<'JSON' heredoc)"; exit 2; fi
+}
+id_arg() {
+  for _a in "$@"; do
+    case "$_a" in
+      [Rr][0-9]*) printf 'R%s' "${_a#?}"; return 0 ;;
+      [0-9]*) printf 'R%s' "$_a"; return 0 ;;
+    esac
+  done
+  echo "which rule? pass an id like R3 (see \"list\")" >&2
+  return 1
+}
+reason_arg() {
+  _out=
+  for _a in "$@"; do
+    case "$_a" in [Rr][0-9]* | [0-9]* | --*) continue ;; esac
+    _out="$_out${_out:+ }$_a"
+  done
+  printf '%s' "$_out" | head -n 1 | scrub | cut -c1-200
+}
+
+list_rules() {
+  _all=$1
+  _files=$(rule_files)
+  if [ -z "$_files" ]; then echo 'No rules yet. Decisions you make while working will be kept here.'; fi
+  if [ -n "$_files" ]; then
+    # shellcheck disable=SC2086
+    awkl list.awk -v USAGE="$USAGE" $_files | while IFS= read -r _l; do dec "$_l"; echo; done
+  fi
+  if [ "$_all" = 1 ]; then
+    _e=$(ended_files)
+    if [ -n "$_e" ]; then
+      echo "Ended (kept for history, never shown):"
+      for _f in $_e; do
+        printf '  %s [%s %s: %s] %s\n' "$(basename "$_f" .rule)" "$(rget status "$_f")" "$(rget ended_at "$_f" | cut -c1-10)" "$(dec "$(rget ended_reason "$_f")")" "$(dec "$(rget text "$_f")")"
+      done
+    fi
+  fi
+  printf '\nStored in .claude/memory/rules/\n'
+}
+
+do_check() {
+  lock
+  {
+    run_expiry | while IFS="$TAB" read -r _id _why _t; do printf 'Expired %s (%s): %s\n' "$_id" "$_why" "$(dec "$_t")"; done
+    refresh_rules | while IFS="$TAB" read -r _k _id _a _b; do
+      case "$_k" in
+        MOVED) printf 'Followed a move in %s: %s -> %s\n' "$_id" "$_a" "$_b" ;;
+        STALE) printf 'Possibly outdated %s: %s. Fix with update or forget.\n' "$_id" "$_a" ;;
+        HEALED) printf '%s points at existing code again.\n' "$_id" ;;
+      esac
+    done
+    render_claude_md
+    lint_md | while IFS="$TAB" read -r _n _kind _msg _text; do
+      if [ "$_n" = 0 ]; then printf 'CLAUDE.md [%s]: %s\n' "$_kind" "$_msg"; else printf 'CLAUDE.md line %s [%s]: %s\n' "$_n" "$_kind" "$_msg"; fi
+    done
+  } >"$TMPD/check"
+  unlock
+  if [ -s "$TMPD/check" ]; then cat "$TMPD/check"; else echo 'All rules are current and CLAUDE.md has no stale, duplicate or contradicting lines.'; fi
+}
+
+case "$cmd" in
+  remember | add)
+    read_input "$@"
+    lock
+    remember "$TMPD/input.json"
+    _rc=$?
+    unlock
+    exit $_rc
+    ;;
+  update)
+    _id=$(id_arg "$@") || exit 2
+    read_input "$@"
+    lock
+    update_rule "$_id" "$TMPD/input.json"
+    _rc=$?
+    unlock
+    exit $_rc
+    ;;
+  expire | forget)
+    _id=$(id_arg "$@") || exit 2
+    _why=$(reason_arg "$@")
+    [ "$cmd" = expire ] && _st=expired || _st=forgotten
+    [ -z "$_why" ] && { [ "$cmd" = expire ] && _why='condition met' || _why='no longer wanted'; }
+    lock
+    [ -f "$(rfile "$_id")" ] || { unlock; echo "no active rule $_id"; exit 2; }
+    _glob=1
+    grep -Eq '^(path|command|keyword): ' "$(rfile "$_id")" && _glob=0
+    end_rule "$_id" "$_st" "$_why"
+    render_claude_md
+    unlock
+    printf '%s ended (%s). It will not be shown again%s.\n' "$_id" "$(dec "$_why")" "$([ "$_glob" = 1 ] && printf ' and is out of CLAUDE.md')"
+    ;;
+  restore)
+    _id=$(id_arg "$@") || exit 2
+    lock
+    _f="$ENDED/$_id.rule"
+    [ -f "$_f" ] || { unlock; echo "no ended rule $_id (see \"list --all\")"; exit 2; }
+    # An expired rule's end condition is met, so it would end again at once: restoring drops the condition.
+    [ "$(rget status "$_f")" = expired ] && { awk '!/^until/' "$_f" >"$_f.t" && mv "$_f.t" "$_f"; }
+    for _k in ended_at ended_reason stale; do rset "$_k" "" "$_f"; done
+    rset status active "$_f"
+    rnote restored "$_f"
+    mkdir -p "$RULES"
+    mv "$_f" "$(rfile "$_id")"
+    render_claude_md
+    unlock
+    printf 'Restored %s\n' "$(dec "$(describe_rules 1 "$(rfile "$_id")" | cut -f2-)")"
+    ;;
+  violated)
+    _id=$(id_arg "$@") || exit 2
+    [ -f "$(rfile "$_id")" ] || { echo "no active rule $_id"; exit 2; }
+    lock
+    violated "$_id" "$(reason_arg "$@")"
+    unlock
+    echo "Counted: $_id has been broken $VIOLATIONS time(s)."
+    if [ "$(rget level "$(rfile "$_id")")" = block ]; then
+      if grep -q '^forbid_' "$(rfile "$_id")"; then
+        echo "$_id is now enforced: the action will be blocked, not just reminded."
+      else
+        echo "$_id should now be blocked, but it has no check yet. Add one so the hook can block it, e.g."
+        echo "  $(cli_cmd) update $_id <<'JSON'"
+        echo '  {"enforce":{"forbid_commands":["(^|[^[:alnum:]_])npm (install|i)( |$)"]}}'
+        echo '  JSON'
+        echo '(forbid_paths for files that must not be edited, forbid_content for code that must not be written)'
+      fi
+    fi
+    ;;
+  enforce)
+    _id=$(id_arg "$@") || exit 2
+    _f=$(rfile "$_id")
+    [ -f "$_f" ] || { echo "no active rule $_id"; exit 2; }
+    _lv=block
+    for _a in "$@"; do [ "$_a" = remind ] && _lv=remind; done
+    lock
+    rset level "$_lv" "$_f"
+    rnote "enforce set to $_lv" "$_f"
+    unlock
+    printf '%s is now "%s".' "$_id" "$_lv"
+    [ "$_lv" = block ] && ! grep -q '^forbid_' "$_f" && printf ' Add a forbid_* check with update so it can be blocked.'
+    echo
+    ;;
+  show)
+    _id=$(id_arg "$@") || exit 2
+    _f=$(rfile "$_id")
+    [ -f "$_f" ] || _f="$ENDED/$_id.rule"
+    [ -f "$_f" ] || { echo "no such rule"; exit 2; }
+    cat "$_f"
+    ;;
+  list) _all=0; for _a in "$@"; do [ "$_a" = --all ] && _all=1; done; list_rules "$_all" ;;
+  check) do_check ;;
+  lint)
+    lint_md >"$TMPD/l"
+    if [ -s "$TMPD/l" ]; then awk -F"$TAB" '{ printf "line %s [%s] %s\n", $1, $2, $3 }' "$TMPD/l"; else echo 'CLAUDE.md looks clean.'; fi
+    ;;
+  skip) echo 'OK, nothing recorded for this message.' ;;
+  export) export_json ;;
+  replay)
+    _id=$(id_arg "$@") || exit 2
+    _task=$(reason_arg "$@")
+    _auto=0
+    for _a in "$@"; do [ "$_a" = --auto ] && _auto=1; done
+    replay_rule "$_id" "$_task"
+    [ "$_auto" = 1 ] && exit 0
+    notices_take >/dev/null
+    echo "Replay of $_id: $REPLAY_VERDICT. $REPLAY_DETAIL"
+    ;;
+  backcheck)
+    _ids=
+    for _a in "$@"; do case "$_a" in [Rr][0-9]*) _ids="$_ids R${_a#?}" ;; esac; done
+    if [ -z "$_ids" ]; then for _f in $(rule_files); do grep -q '^forbid_' "$_f" && _ids="$_ids $(basename "$_f" .rule)"; done; fi
+    [ -z "$_ids" ] && { echo 'no rules with a forbid_* check to back yet'; exit 2; }
+    lock
+    # shellcheck disable=SC2086
+    backcheck $_ids
+    render_claude_md
+    unlock
+    ;;
+  verify)
+    _mode=--staged
+    for _a in "$@"; do case "$_a" in --all | --base) _mode=$_a ;; esac; done
+    sh "$NSIT_HOME/scripts/verify.sh" "$@" --root "$ROOT"
+    ;;
+  *)
+    cat <<'EOF'
+nsit — project memory for Claude Code
+  remember            add a rule (JSON on stdin)        update R3     change a rule (JSON patch on stdin)
+  list [--all]        show what is kept                 show R3       full record of one rule
+  expire R3 "why"     end a rule whose condition is met forget R3     drop a rule
+  restore R3          bring back an ended or retired rule
+  violated R3 "what"  count a break (2 breaks => block) enforce R3 block|remind
+  check               expire / re-check all rules and lint CLAUDE.md
+  lint                lint CLAUDE.md only               skip "why"    nothing to record for this message
+  replay R3 ["task"]  replay the corrected moment with and without R3; keep R3 only if the outcome changes
+  backcheck [R3]      back rules with a pre-commit / CI check (.claude/memory/verify.sh)
+  verify [--all|--base main]  check staged changes (or more) against the rules
+  export              all rules as JSON
+EOF
+    ;;
+esac
