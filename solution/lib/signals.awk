@@ -2,6 +2,8 @@
 { p = p " " $0 }
 END {
   l = tolower(p)
+  # About this request only ("run the tests, don't change any code", "no changes please"): not a lasting rule.
+  gsub(/(don'?t|do not) +(make +)?(change|modify|edit|touch|fix)[a-z]* +(any|anything)( +(code|files?))? *([.!,;]|$)|no changes/, " ", l)
   strong = l ~ /from now on|going forward|from here on|(in|for) (the )?future|next time|remember (that|this|to|:)|(note|keep in mind) that|we('ve| have)? (agreed|decided)|(the )?(rule|convention|policy) (is|here is)|let'?s (always|never|stick|keep|only)|(always|never) (use|run|call|commit|push|add|edit|touch|import|write|put|create|delete|remove|mock|skip|merge)|(don'?t|do not|never) +(ever +)?(touch|edit|change|modify|refactor|commit|push|use|run|add|delete|remove|rename|move|upgrade|bump|import|call|mock)([^a-z]|$)|leave .* alone|hands off|off[- ]limits|is frozen|code freeze|(only|just) (for )?(today|this week|this sprint|until)/
   if (p ~ /until (the |we |it |they |that |after |[A-Z#])/) strong = 1
   pref = l ~ /(^|[^a-z])(always|never|prefer|instead of|rather than|we use|we don'?t|our convention|in this (repo|project|codebase))([^a-z]|$)|should(n'?t| not| always| never)/

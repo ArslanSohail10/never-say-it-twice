@@ -119,6 +119,32 @@ t_job4_silent() {
 }
 it '4b. a failure with no error text is still learned from' t_job4_silent
 
+t_job4_not_run() {
+  project
+  # Refused by Claude Code's permissions: it never ran, so it is not a lesson about the project.
+  hook PostToolUseFailure "$(ev_bash_fail a 1 'ls ~/Library/Android' "This command requires approval")"
+  hook PostToolUse "$(ev_bash_ok a 'ls app' 'build.gradle.kts' 2)"
+  nomatch "$(ctx)" 'failed .* worked'
+  hook Stop "$(ev_stop a)"
+  empty 'no lesson to record'
+}
+it '4c. a command refused by permissions is not a failure to learn from' t_job4_not_run
+
+t_quiet() {
+  project
+  # "Don't change any code" is about this request only: nothing to record, nothing to nag about.
+  hook UserPromptSubmit "$(ev_prompt q 'Run the unit tests and tell me if they pass. Do not change any code.')"
+  nomatch "$(ctx)" 'record it with remember'
+  hook Stop "$(ev_stop q)"
+  empty 'the turn ends without a memory step'
+  # When the memory step is needed, it stays out of the conversation.
+  hook UserPromptSubmit "$(ev_prompt r 'From now on we use pnpm, because the lockfile is pnpm-lock.yaml')"
+  hook Stop "$(ev_stop r)"
+  eq "$(jget decision)" block
+  has "$(jget reason)" 'Do this quietly'
+}
+it '1b. a request-only "don'"'"'t change any code" is not a rule, and the memory step stays quiet' t_quiet
+
 t_job5() {
   project
   rem '{"text":"Use pnpm, not npm"}'
@@ -203,5 +229,10 @@ t_permission() {
   ne "$(allow "$(cli_call 'list; rm -rf /')")" allow
   ne "$(allow "$(cli_call "remember <<'JSON'${NL}{}${NL}JSON${NL}rm -rf /tmp/x${NL}JSON")")" allow
   ne "$(allow "$(cli_call 'expire R1 "$(whoami)"')")" allow
+  # The script called directly (it is executable), as Claude sometimes does.
+  eq "$(allow "\"$CLI\" skip \"one-off task\"")" allow
+  eq "$(allow "$CLI list")" allow
+  ne "$(allow "\"$CLI\" list; rm -rf /")" allow
+  ne "$(allow "${CLI}x list")" allow 'another script whose name only starts like it'
 }
 it 'memory commands run without a permission prompt, anything chained to them does not' t_permission
