@@ -122,24 +122,38 @@ t_ext3_judged() {
 it 'ext 3d: a rule without a check is judged by one more Claude call' t_ext3_judged
 
 t_ext3_background() {
+  # Off by default: a correction is kept, and no model is called.
   replay_project
+  unset NSIT_REPLAY
+  hook SessionStart "$(ev_start q)"
+  hook UserPromptSubmit "$(ev_prompt q 'add a date helper')"
+  hook PostToolUse "$(ev_bash_ok q 'touch src/date.js' '')"
+  hook UserPromptSubmit "$(ev_prompt q "No, I told you helpers go in src/api. Don't put them in src.")"
+  rem '{"text":"Put helpers in src/api"}'
+  hook PostToolUse "$(ev_bash_ok q "$(cli_call "remember <<'JSON'${NL}{}${NL}JSON")" "$COUT")"
+  if printf '%s' "$(ctx)" | grep -q 'being replayed'; then fail 'no replay unless NSIT_REPLAY=1'; fi
+  sleep 1
+  eq "$(calls | grep -c .)" 0 'no model call by default'
+  eq "$(xget rules.0.status)" active
+  # Switched on: the corrected moment is replayed.
+  export NSIT_REPLAY=1
   hook SessionStart "$(ev_start r)"
   hook UserPromptSubmit "$(ev_prompt r 'add dayjs please')"
   hook PostToolUse "$(ev_bash_ok r 'npm install dayjs' 'added 1 package')"
   hook UserPromptSubmit "$(ev_prompt r "No, I told you we use pnpm here. Don't use npm.")"
   rem "$RULE_NPM"
   hook PostToolUse "$(ev_bash_ok r "$(cli_call "remember <<'JSON'${NL}{}${NL}JSON")" "$COUT")"
-  match "$(ctx)" 'R1 came from a correction, so it is being replayed in the background'
+  match "$(ctx)" 'R2 came from a correction, so it is being replayed in the background'
   _i=0
-  while [ "$_i" -lt 50 ] && [ -z "$(xget rules.0.replay.verdict)" ]; do sleep 0.2 2>/dev/null || sleep 1; _i=$((_i + 1)); done
-  eq "$(xget rules.0.replay.verdict)" kept
+  while [ "$_i" -lt 50 ] && [ -z "$(xget rules.1.replay.verdict)" ]; do sleep 0.2 2>/dev/null || sleep 1; _i=$((_i + 1)); done
+  eq "$(xget rules.1.replay.verdict)" kept
   _seen=0
   for _c in $(calls); do grep -qF 'add dayjs please' "$FAKE_LOG/$_c/prompt" && _seen=1; done
   eq "$_seen" 1 'the original task was replayed'
   hook UserPromptSubmit "$(ev_prompt r thanks)"
-  match "$(ctx)" 'Replay result: R1 .* was replayed and kept'
+  match "$(ctx)" 'Replay result: R2 .* was replayed and kept'
 }
-it 'ext 3e: a correction captures the moment and replays it in the background' t_ext3_background
+it 'ext 3e: a correction captures the moment and replays it in the background (opt-in)' t_ext3_background
 
 t_ext4() {
   project
