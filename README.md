@@ -4,7 +4,7 @@ A Claude Code plugin that gives Claude a **project memory**: it keeps what you a
 
 **[Watch the demo video](https://youtu.be/cFi6by1-Ucw)** (3 minutes, with sound): the six jobs, the extensions, and a live demo with and without the plugin.
 
-Written in **plain POSIX `sh` and `awk`**: nothing to install, no Node, no Python, no `jq`, no network calls, no extra model calls. The Claude you are already talking to does the understanding; the hooks do the remembering, timing and enforcing.
+Written in **plain POSIX `sh` and `awk`**: nothing to install, no Node, no Python, no `jq`. The hooks make no network calls and no extra model calls; the one exception is the optional [replay](#network-calls), which you can switch off. The Claude you are already talking to does the understanding; the hooks do the remembering, timing and enforcing.
 
 ## Install
 
