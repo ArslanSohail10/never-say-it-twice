@@ -133,7 +133,16 @@ case "$cmd" in
     _id=$(id_arg "$@") || exit 2
     [ -f "$(rfile "$_id")" ] || { echo "no active rule $_id"; exit 2; }
     lock
+    # One break, one count: if the hook already counted this rule in the current turn (it saw the edit or
+    # command), Claude reporting the same break again does not add a second one.
+    if [ -n "${NSIT_SESSION:-}" ]; then ses_open "$NSIT_SESSION"; else SES=; fi
+    if [ -n "$SES" ] && counted "$_id"; then
+      unlock
+      echo "Already counted: the hook recorded this break of $_id in this turn ($(rget violations "$(rfile "$_id")") so far)."
+      exit 0
+    fi
     violated "$_id" "$(reason_arg "$@")"
+    [ -n "$SES" ] && count_once "$_id"
     unlock
     echo "Counted: $_id has been broken $VIOLATIONS time(s)."
     if [ "$(rget level "$(rfile "$_id")")" = block ]; then
@@ -154,6 +163,7 @@ case "$cmd" in
     [ -f "$_f" ] || { echo "no active rule $_id"; exit 2; }
     _lv=block
     for _a in "$@"; do [ "$_a" = remind ] && _lv=remind; done
+    if [ "$_lv" = remind ] && enforced "$_f"; then refuse_loosening "$_id"; exit 2; fi
     lock
     rset level "$_lv" "$_f"
     rnote "enforce set to $_lv" "$_f"

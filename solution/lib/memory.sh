@@ -341,6 +341,16 @@ remove_md_line() {
 }
 
 # update <id> <json file>
+# An enforced rule (blocking, with a check) is not changed from inside a task: lowering its level, moving its
+# scope or editing its checks would switch the block off around the very action it exists to stop. Its text,
+# reason and keywords can still be edited. Ending it is the person's call: expire, which they approve and see.
+enforced() { [ "$(rget level "$1")" = block ] && grep -q '^forbid_' "$1"; }
+guarded_lines() { grep -E '^(level|path|forbid_path|forbid_command|forbid_content): ' "$1" | sort; }
+refuse_loosening() {
+  echo "Not changed: $1 is enforced (blocked). Its level, scope and checks cannot be changed from inside a task."
+  echo "Tell the person the action is blocked by $1 and why. A one-time exception is not a reason to change or end the rule: if the person says the rule itself is over, run expire $1 \"<why>\" (they will be asked to approve it)."
+}
+
 update_rule() {
   _id=$1
   _f=$(rfile "$_id")
@@ -358,6 +368,14 @@ update_rule() {
     [ "$_k" = backed_by ] || { awk -v k="$_k: " 'index($0, k) != 1' "$_f.new" >"$_f.t" && mv "$_f.t" "$_f.new"; }
     grep "^$_k: " "$TMPD/up.rule" >>"$_f.new"
   done
+  # Adding a check or a path only tightens it; removing or changing one (or the level) loosens it.
+  guarded_lines "$_f" >"$TMPD/g.old"
+  guarded_lines "$_f.new" >"$TMPD/g.new"
+  if enforced "$_f" && [ -n "$(awk 'NR == FNR { N[$0] = 1; next } !($0 in N)' "$TMPD/g.new" "$TMPD/g.old")" ]; then
+    rm -f "$_f.new"
+    refuse_loosening "$_id"
+    return 2
+  fi
   awk '!seen[$0]++' "$_f.new" >"$_f" && rm -f "$_f.new"
   if printf '%s\n' $_keys | grep -q '^until'; then prepare_until "$_f"; fi
   if [ "$(rget status "$_f")" = stale ]; then rset status active "$_f"; rset stale "" "$_f"; fi

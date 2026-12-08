@@ -291,7 +291,17 @@ on_pre_tool() {
   : >"$TMPD/reminds"
   if [ "$_tool" = Bash ]; then
     dec "$(kv "$IN" tool_input.command)" >"$TMPD/cmd"
-    if [ -n "$(own_cli "$(cat "$TMPD/cmd")")" ]; then out_allow; return; fi
+    _own=$(own_cli "$(cat "$TMPD/cmd")")
+    if [ -n "$_own" ]; then
+      # Ending an enforced rule is the person's decision: no auto-approval, so Claude Code asks them.
+      case "$_own" in
+        expire | forget)
+          _rid=$(sed -n "s/.*$_own[\"' ]*[[:space:]]\{1,\}\(R[0-9]\{1,\}\).*/\1/p" "$TMPD/cmd" | head -n 1)
+          if [ -n "$_rid" ] && [ "$(rget level "$(rfile "$_rid")" 2>/dev/null)" = block ]; then return 0; fi ;;
+      esac
+      out_allow
+      return
+    fi
   fi
   _files=$(rule_files)
   if [ "$_tool" = Bash ]; then

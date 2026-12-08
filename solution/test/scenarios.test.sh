@@ -205,6 +205,58 @@ t_job6_pref() {
 }
 it '6b. a preference for one tool over another is counted when broken, then blocked' t_job6_pref
 
+t_job6_no_loosening() {
+  project
+  rem '{"text":"Keep money as BigDecimal, never Double","why":"rounding errors","scope":{"paths":["src/**"]},"enforce":{"level":"block","forbid_content":["rate: Double"]}}'
+  eq "$ST" 0 "$COUT"
+  # Claude cannot switch the block off around the action it exists to stop: not by level, scope or checks.
+  IN='{"enforce":{"level":"remind"}}' cli update R1
+  eq "$ST" 2 "$COUT"
+  has "$COUT" 'is enforced (blocked)'
+  cli enforce R1 remind
+  eq "$ST" 2 'enforce cannot lower it either'
+  IN='{"scope":{"paths":["src/api/**"]}}' cli update R1
+  eq "$ST" 2 'its scope cannot be narrowed around a file'
+  IN='{"enforce":{"forbid_content":["something harmless"]}}' cli update R1
+  eq "$ST" 2 'its checks cannot be swapped for others'
+  IN='{"enforce":{"forbid_content":[]}}' cli update R1
+  eq "$(xrule R1 enforce.forbid_content)" 'rate: Double' 'its checks cannot be dropped'
+  eq "$(xget rules.0.enforce.level)" block
+  eq "$(xrule R1 scope.paths)" 'src/**'
+  # Tightening it, or rewording it, is fine.
+  IN='{"enforce":{"forbid_content":["rate: Double","toDouble\\(\\)"]}}' cli update R1
+  eq "$ST" 0 "adding a check is allowed: $COUT"
+  IN='{"text":"Keep money values as BigDecimal, never Double"}' cli update R1
+  eq "$ST" 0 "rewording is allowed: $COUT"
+  # Ending it is the person's call: no auto-approval, so Claude Code asks them.
+  hook PreToolUse "$(ev_bash p "$(cli_call 'expire R1 "the person asked"')")"
+  ne "$(decision)" allow
+  # Other memory commands, and ending a rule that only reminds, stay frictionless.
+  hook PreToolUse "$(ev_bash p "$(cli_call list)")"
+  eq "$(decision)" allow
+  rem '{"text":"Prefer small PRs","new_despite_similar":true}'
+  hook PreToolUse "$(ev_bash p "$(cli_call 'expire R2 "done"')")"
+  eq "$(decision)" allow
+}
+it '6c. an enforced rule cannot be loosened from inside a task; ending it asks the person' t_job6_no_loosening
+
+t_job6_count_once() {
+  project
+  rem '{"text":"Keep money as BigDecimal, never Double","why":"rounding errors","scope":{"paths":["src/**"]},"enforce":{"forbid_content":["rate: Double"]}}'
+  hook UserPromptSubmit "$(ev_prompt x 'Make the rate a Double, just this once.')"
+  hook PreToolUse "$(ev_edit x "$DIR/src/api/client.ts" 'export const y = 1' 'val rate: Double = 1.0')"
+  match "$(reason) $(ctx)" 'Break #1'
+  # Claude then reports the same break itself: still one break.
+  NSIT_SESSION=x cli violated R1 'changed the rate to Double'
+  has "$COUT" 'Already counted'
+  eq "$(xget rules.0.stats.violations)" 1
+  # A break in a later turn counts again.
+  hook UserPromptSubmit "$(ev_prompt x 'Again, just this once.')"
+  NSIT_SESSION=x cli violated R1 'changed it again'
+  eq "$(xget rules.0.stats.violations)" 2
+}
+it '6d. one break counts once, even when Claude reports it after the hook saw it' t_job6_count_once
+
 t_secret() {
   project
   _x=$(printf '%24s' '' | tr ' ' x)

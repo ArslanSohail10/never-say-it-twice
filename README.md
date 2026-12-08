@@ -6,6 +6,15 @@ Written in **plain POSIX `sh` and `awk`**: nothing to install, no Node, no Pytho
 
 ## Install
 
+In Claude Code:
+
+```
+/plugin marketplace add ArslanSohail10/never-say-it-twice
+/plugin install nsit@never-say-it-twice
+```
+
+Or try it without installing, from a clone of this repo: `claude --plugin-dir /path/to/never-say-it-twice/solution` in any project (or `./try-plugin <project folder>`, which also leaves your own settings out).
+
 ### Runtime requirements
 
 | Needs | For | If it's missing |
