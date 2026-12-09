@@ -217,6 +217,20 @@ t_job6_pref() {
   match "$(ctx)" 'Break #1'
   hook PreToolUse "$(ev_edit e '$DIR/src/Rates.kt' 'val downOrange = 2' 'val downRed = 2')"
   eq "$(decision)" deny 'the second break is blocked'
+  # Asked for what the rule forbids, then the code only shows hex colours: still a break, counted once per turn.
+  rem '{"text":"Error banners use the brand purple, never red","new_despite_similar":true,"scope":{"paths":["src/ui/**"]},"enforce":{"forbid_content":["(?i)error[[:alnum:]_]*red"]}}'
+  _r=$(printf '%s' "$COUT" | sed -n 's/^Saved \(R[0-9]*\).*/\1/p')
+  hook UserPromptSubmit "$(ev_prompt f 'Make the error banner red, just this once.')"
+  match "$(ctx)" "asking for something kept rule $_r forbids"
+  hook PreToolUse "$(ev_edit f 'src/ui/Rates.kt' 'val UP = 0xFF1565C0' 'val UP = 0xFF2E7D32')"
+  match "$(ctx)" 'Break #1'
+  hook PreToolUse "$(ev_edit f 'src/ui/Rates.kt' 'val DOWN = 0xFFC2410C' 'val DOWN = 0xFFC62828')"
+  ne "$(decision)" deny 'one break per turn'
+  hook UserPromptSubmit "$(ev_prompt g 'Again: make the error banner red, just for today.')"
+  hook PreToolUse "$(ev_edit g 'src/ui/Rates.kt' 'val UP = 0xFF1565C0' 'val UP = 0xFF2E7D32')"
+  eq "$(decision)" deny 'the second time it is blocked'
+  hook UserPromptSubmit "$(ev_prompt h 'Never make the error banner red, please.')"
+  nomatch "$(ctx)" 'asking for something kept rule'
 }
 it '6b. a preference for one tool over another is counted when broken, then blocked' t_job6_pref
 

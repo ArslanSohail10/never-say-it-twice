@@ -17,7 +17,7 @@ mark_shown() {
     usage_bump "$_i"
   done
 }
-new_turn() { rm -f "$SES/turn_pending" "$SES/turn_recorded" "$SES/turn_lesson" "$SES/turn_nudged" "$SES/turn_counted" "$SES/turn_moment"; }
+new_turn() { rm -f "$SES/turn_asked" "$SES/turn_pending" "$SES/turn_recorded" "$SES/turn_lesson" "$SES/turn_nudged" "$SES/turn_counted" "$SES/turn_moment"; }
 flag() { printf '%s\n' "${2:-1}" >"$SES/$1"; }
 flagged() { [ -s "$SES/$1" ]; }
 counted() { grep -qx "$1" "$SES/turn_counted" 2>/dev/null; }

@@ -160,6 +160,7 @@ on_prompt() {
   [ -f "$SES/cur_prompt" ] && mv "$SES/cur_prompt" "$SES/prev_prompt"
   [ -f "$SES/cur_actions" ] && mv "$SES/cur_actions" "$SES/prev_actions" || rm -f "$SES/prev_actions"
   scrub <"$TMPD/p.enc" | cut -c1-800 >"$SES/cur_prompt"
+  asked_for_forbidden
   notices_take | while IFS= read -r _n; do say "Replay result: $_n Tell the person in one line."; done
   run_expiry >"$TMPD/expired"
   while IFS="$TAB" read -r _id _why _t; do say "Rule $_id has ended ($_why): \"$(dec "$_t")\". It no longer applies."; done <"$TMPD/expired"
@@ -221,6 +222,24 @@ on_prompt() {
   out_ctx UserPromptSubmit "$(cat "$CTX")"
 }
 
+# The person asks for exactly what a rule forbids ("make prices going up green", matched by the rule's own
+# forbid_content check with the spaces taken out), and not in a "never / don't" sentence: any edit in that rule's
+# scope during this turn is a break, even when the code itself does not spell it out (a hex colour, say).
+asked_for_forbidden() {
+  _sq=$(tr -d '[:space:]' <"$TMPD/prompt")
+  grep -Eiq "never|don't|do not|avoid|instead of|stop using" "$TMPD/prompt" && return 0
+  for _f in $(rule_files); do
+    grep -q '^forbid_content: ' "$_f" || continue
+    sed -n 's/^forbid_content: //p' "$_f" | while IFS= read -r _re; do
+      printf '%s\n' "$_sq" | grep -Eq -- "$_re" 2>/dev/null && { basename "$_f" .rule; break; }
+    done
+  done >"$SES/turn_asked"
+  [ -s "$SES/turn_asked" ] || return 0
+  # shellcheck disable=SC2046
+  mark_shown $(cat "$SES/turn_asked")
+  while IFS= read -r _i; do say "The person is asking for something kept rule $_i forbids: $(dec "$(describe_ids 0 "$_i")"). If you do it, it counts as a break of $_i (repeated breaks get blocked); say so to the person."; done <"$SES/turn_asked"
+}
+
 # Count a break and say what happens: sets BLOCKS / REMINDS text files.
 handle_violation() { # id what
   _f=$(rfile "$1")
@@ -264,6 +283,17 @@ pre_edit() {
   awkl match.awk -v MODE=edit -v REL="$_rel" -v TEXT="$TMPD/added" -v OLD="$TMPD/old" $_files >"$TMPD/m"
   awk -F"$TAB" '$1 == "V" { print $2 "\t" $3 }' "$TMPD/m" | awk -F"$TAB" '!s[$1]++' >"$TMPD/v"
   while IFS="$TAB" read -r _i _what; do handle_violation "$_i" "$_what"; done <"$TMPD/v"
+  # Asked for what a rule forbids this turn: an edit in its scope is a break even if the code does not show it.
+  if [ -s "$SES/turn_asked" ]; then
+    while IFS= read -r _i; do
+      _rf=$(rfile "$_i"); [ -f "$_rf" ] || continue
+      cut -f1 "$TMPD/v" | grep -qx "$_i" && continue
+      sed -n 's/^path: //p' "$_rf" >"$TMPD/rp"
+      if [ ! -s "$TMPD/rp" ] || printf '%s\n' "$_rel" | awk -v pf="$TMPD/rp" -f "$LIB/lib.awk" -f "$LIB/anymatch.awk"; then
+        handle_violation "$_i" "edited $_rel after the person asked for what it forbids"
+      fi
+    done <"$SES/turn_asked"
+  fi
   # Rules for this folder that Claude has not seen yet: hold the edit once and show them first.
   if [ ! -s "$TMPD/blocks" ]; then
     _here=
