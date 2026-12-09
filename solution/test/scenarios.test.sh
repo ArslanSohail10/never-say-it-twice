@@ -49,8 +49,17 @@ t_job2b() {
   rem '{"text":"Keep the API frozen","scope":{"paths":["src/api/**"]},"until":{"branch_merged":"later-work"}}'
   hook UserPromptSubmit "$(ev_prompt s hi)"
   eq "$(xcount rules)" 1
+  # Main moves on without it: still not merged.
+  printf 'x\n' >"$DIR/README.md"; g add -A; g commit -qm 'unrelated work on main'
+  hook UserPromptSubmit "$(ev_prompt s again)"
+  eq "$(xcount rules)" 1
+  # Work lands on the branch later, then a fast-forward merge (no merge commit) brings it in: merged.
+  g checkout -q later-work; g merge -q main; printf 'y\n' >"$DIR/src/api/new.ts"; g add -A; g commit -qm 'api v2'
+  g checkout -q main; g merge -q --ff-only later-work
+  hook UserPromptSubmit "$(ev_prompt s 'what now')"
+  eq "$(xcount rules)" 0 'a fast-forward merge ends the rule'
 }
-it '2b. a branch that never had work of its own is not mistaken for merged' t_job2b
+it '2b. a branch with no work yet is not mistaken for merged; its later fast-forward merge is' t_job2b
 
 t_job2c() {
   project

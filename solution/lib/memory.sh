@@ -106,7 +106,7 @@ condition_met() {
   _p=$(rget until_missing "$_f")
   if [ -n "$_p" ] && [ ! -e "$ROOT/$_p" ]; then echo "$_p no longer exists"; return; fi
   [ "$HAVE_GIT" = 1 ] || return 0
-  _at=$(rget at "$_f" | cut -c1-10)
+  _at=$(rget at "$_f") # the full time: a bare date means "that day, from the current time of day" to git
   _br=$(rget until_branch "$_f")
   if [ -n "$_br" ]; then
     _base=$(rget until_base "$_f")
@@ -120,6 +120,8 @@ condition_met() {
         # 2) The branch had no work yet: a merge commit brought in its current tip.
         _cur=$(tip_of "$_br")
         if [ -n "$_cur" ] && [ "$_cur" != "$(rget until_start_tip "$_f")" ]; then
+          # A fast-forward merge leaves no merge commit: the branch's new tip is simply in the default branch.
+          if in_ref "$_cur" "$_ref"; then echo "branch $_br is merged into $_ref"; return; fi
           if g log "$_ref" --merges --since="${_at:-1970-01-01}" --format=%P -n 200 | awk -v t="$_cur" '{ for (i = 2; i <= NF; i++) if ($i == t) { f = 1 } } END { exit !f }'; then
             echo "branch $_br is merged into $_ref"; return
           fi
