@@ -2,7 +2,7 @@
 
 A Claude Code plugin that gives Claude a **project memory**: it keeps what you agree while you work (who said it, when, and why), ends a rule when its condition is met, shows each rule only where it applies, learns from failed commands, keeps `CLAUDE.md` short and current, and blocks a rule that keeps getting broken.
 
-**[Watch the demo video](https://youtu.be/cFi6by1-Ucw)** (3 minutes, with sound): the six jobs, the extensions, and a live demo with and without the plugin.
+**[Watch the demo video](https://youtu.be/5pTHn8WHjvI)** (3 minutes, with sound): the six jobs, the extensions, and a live demo with and without the plugin.
 
 Written in **plain POSIX `sh` and `awk`**: nothing to install, no Node, no Python, no `jq`. The hooks make no network calls and no extra model calls; the one exception is the optional [replay](#network-calls), which is off until you switch it on. The Claude you are already talking to does the understanding; the hooks do the remembering, timing and enforcing.
 
