@@ -228,9 +228,30 @@ human_lines() {
 # Claude tends to write PCRE (\b, \s, \d, (?:...)); grep -E on macOS and Linux both take POSIX ERE.
 to_ere() {
   printf '%s' "$1" | sed -e 's/(?:/(/g' -e 's/\\s/[[:space:]]/g' -e 's/\\S/[^[:space:]]/g' -e 's/\\d/[0-9]/g' -e 's/\\w/[[:alnum:]_]/g' \
-    -e 's/^\^\\b/^/' -e 's/^\\b/(^|[^[:alnum:]_])/' -e 's/\\b\$$/([^[:alnum:]_]|$)/' -e 's/\\b$/([^[:alnum:]_]|$)/' -e 's/\\b//g'
+    -e 's/^\^\\b/^/' -e 's/^\\b/(^|[^[:alnum:]_])/' -e 's/\\b\$$/([^[:alnum:]_]|$)/' -e 's/\\b$/([^[:alnum:]_]|$)/' -e 's/\\b//g' | nocase_ere
 }
-ere_ok() { printf 'x\n' | grep -Eq -- "$1" 2>/dev/null; [ $? -ne 2 ]; }
+# (?i) anywhere: drop it and match letters in either case ([aA]), which grep -E and every awk understand.
+nocase_ere() {
+  awk '{
+    if (index($0, "(?i)") == 0) { print; next }
+    s = $0; gsub(/\(\?i\)/, "", s); o = ""; inb = 0
+    for (i = 1; i <= length(s); i++) {
+      c = substr(s, i, 1)
+      if (c == "\\") { o = o c substr(s, i + 1, 1); i++; continue }
+      if (inb) {
+        if (c == "[" && substr(s, i + 1, 1) == ":") { j = index(substr(s, i), ":]"); o = o substr(s, i, j + 1); i += j; first = 0; continue }
+        if (c == "]" && !first) { o = o toupper(body) tolower(body) c; inb = 0; continue }
+        first = 0; o = o c; body = body c
+        continue
+      }
+      if (c == "[") { inb = 1; first = 1; body = ""; o = o c; if (substr(s, i + 1, 1) == "^") { o = o "^"; i++ } continue }
+      if (c ~ /[a-zA-Z]/) { o = o "[" tolower(c) toupper(c) "]"; continue }
+      o = o c
+    }
+    print o
+  }'
+}
+ere_ok() { printf 'x\n' | grep -Eq -- "$1" 2>/dev/null; [ $? -ne 2 ] || return 1; NSIT_RE=$1 awk 'BEGIN { if ("x" ~ ENVIRON["NSIT_RE"]) {} }' 2>/dev/null; }
 
 # ---------- git ----------
 default_branch() {

@@ -202,6 +202,12 @@ t_job6_pref() {
   # A rule that only names one tool, or brings its own check, is left alone.
   rem '{"text":"Run tests with `pnpm run test:unit`, not `pnpm test`","kind":"lesson","scope":{"commands":["^pnpm test"]}}'
   nomatch "$COUT" 'now counts as breaking it'
+  # A check written in PCRE style ((?i), \\b) still works: it is turned into portable ERE.
+  rem '{"text":"Show price moves in blue and orange, never green and red","new_despite_similar":true,"enforce":{"forbid_content":["(?i)(up|down)[[:alnum:]_]*(green|red)"]}}'
+  hook PreToolUse "$(ev_edit d '$DIR/src/Rates.kt' 'val upBlue = 1' 'val UP_GREEN = 1')"
+  match "$(ctx)" 'Break #1'
+  hook PreToolUse "$(ev_edit e '$DIR/src/Rates.kt' 'val downOrange = 2' 'val downRed = 2')"
+  eq "$(decision)" deny 'the second break is blocked'
 }
 it '6b. a preference for one tool over another is counted when broken, then blocked' t_job6_pref
 
